@@ -309,17 +309,17 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 	}
 
 	if (!!strcmp(username, check_user)) {
-		*auth_text = "Authorization Username Missmatch";
+		*auth_text = "Authorization Username Mismatch";
 		ret = 403;
 		goto end;
 	}
 	if (!!strcmp(realm, check_realm)) {
-		*auth_text = "Authorization Realm Missmatch";
+		*auth_text = "Authorization Realm Mismatch";
 		ret = 403;
 		goto end;
 	}
 	if (!!strcmp(nonce, check_nonce)) {
-		*auth_text = "Authorization Nonce Missmatch";
+		*auth_text = "Authorization Nonce Mismatch";
 		ret = 403;
 		goto end;
 	}
