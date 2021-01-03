@@ -75,6 +75,7 @@ typedef struct sip_endpoint {
 	su_root_t	*su_root;
 	nua_t		*nua;
 	nua_handle_t	*register_handle;
+	int		shutdown_complete;
 
 	/* register process */
 	char		remote_contact[256];
