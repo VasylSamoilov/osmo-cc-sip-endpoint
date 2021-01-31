@@ -5,9 +5,51 @@
 #define DEBUG_ERROR	3 /* there is an error with this software */
 
 #define DOPTIONS	0
-#define DDSP		1
-#define DSIP		2
-#define DCC		3
+#define DSENDER		1
+#define DSOUND		2
+#define DDSP		3
+#define DANETZ		4
+#define DBNETZ		5
+#define DCNETZ		6
+#define DNMT		7
+#define DAMPS		8
+#define DR2000		9
+#define DIMTS		10
+#define DMPT1327	11
+#define DJOLLY		12
+#define DEURO		13
+#define DFRAME		14
+#define DCALL		15
+#define DCC		16
+#define DDB		17
+#define DTRANS		18
+#define DDMS		19
+#define DSMS		20
+#define DSDR		21
+#define DUHD		22
+#define DSOAPY		23
+#define DWAVE		24
+#define DRADIO		25
+#define DAM791X		26
+#define DUART		27
+#define DDEVICE		28
+#define DDATENKLO	29
+#define DZEIT		30
+#define DSIM1		31
+#define DSIM2		32
+#define DSIMI		33
+#define DSIM7		34
+#define DMTP2		35
+#define DMTP3		36
+#define DMUP		37
+#define DROUTER		38
+#define DSTDERR		39
+#define DSS5		40
+#define DISDN		41
+#define DMISDN		42
+#define DDSS1		43
+#define DSIP		44
+#define DTEL		45
 
 void get_win_size(int *w, int *h);
 
