@@ -78,7 +78,8 @@ typedef struct sip_endpoint {
 	int		shutdown_complete;
 
 	/* register process */
-	char		remote_contact[256];
+	char		remote_contact_user[256];
+	char		remote_contact_peer[256];
 	char		register_nonce[64];
 	char		invite_nonce[64];
 	enum reg_state	register_state;

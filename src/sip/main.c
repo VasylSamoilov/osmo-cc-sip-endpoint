@@ -329,8 +329,13 @@ int main(int argc, char *argv[])
 		goto error;
 	}
 
-	if (!remote_peer) {
+	if (!remote_peer && !local_register) {
 		PDEBUG(DSIP, DEBUG_ERROR, "You must specify remote SIP peer!\n");
+		goto error;
+	}
+
+	if (!auth_user && local_auth) {
+		PDEBUG(DSIP, DEBUG_ERROR, "You must specify authentication parameters!\n");
 		goto error;
 	}
 
