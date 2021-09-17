@@ -47,6 +47,7 @@ typedef struct sip_endpoint {
 	const char	*local_user;
 	const char	*local_peer;
 	const char	*remote_user;
+	const char	*registered_user;
 	const char	*remote_peer;
 	const char	*asserted_id;
 	int		local_register;
