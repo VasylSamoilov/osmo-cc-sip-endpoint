@@ -501,7 +501,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	else if (callerid[0])
 		user = callerid; // low prio
 	peer = call->sip_ep->local_peer;
-	if (call->sip_ep->public_ip)
+	if (call->sip_ep->public_ip[0])
 		peer = call->sip_ep->public_ip;
 	if (user)
 		sprintf(from, "sip:%s@%s", user, peer);
