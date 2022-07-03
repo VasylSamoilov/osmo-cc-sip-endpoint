@@ -57,6 +57,8 @@ struct debug_cat {
 	{ "jollycom", "\033[1;34m" },
 	{ "eurosignal", "\033[1;34m" },
 	{ "pocsag", "\033[1;34m" },
+	{ "golay", "\033[1;34m" },
+	{ "5-ton-folge", "\033[1;34m" },
 	{ "frame", "\033[0;36m" },
 	{ "call", "\033[0;37m" },
 	{ "cc", "\033[1;32m" },
@@ -89,12 +91,16 @@ struct debug_cat {
 	{ "dss1", "\033[1;34m" },
 	{ "sip", "\033[1;35m" },
 	{ "telephone", "\033[1;34m" },
+	{ "uk0", "\033[1;34m" },
+	{ "ph", "\033[0;33m" },
+	{ "dcf77", "\033[1;34m" },
+	{ "jitter", "\033[0;36m" },
 	{ NULL, NULL }
 };
 
 int debuglevel = DEBUG_INFO;
 int debug_date = 0;
-uint64_t debug_mask = ~0;
+uint64_t debug_mask[2] = { ~0, ~0 };
 extern int num_kanal;
 
 void (*clear_console_text)(void) = NULL;
@@ -104,6 +110,25 @@ int debug_limit_scroll = 0;
 
 static int lock_initialized = 0;
 static pthread_mutex_t debug_mutex;
+
+void lock_debug(void)
+{
+	int rc;
+
+	if (!lock_initialized) {
+		rc = pthread_mutex_init(&debug_mutex, NULL);
+		if (rc == 0)
+			lock_initialized = 1;
+	}
+	if (lock_initialized)
+		pthread_mutex_lock(&debug_mutex);
+}
+
+void unlock_debug(void)
+{
+	if (lock_initialized)
+		pthread_mutex_unlock(&debug_mutex);
+}
 
 void get_win_size(int *w, int *h)
 {
@@ -127,22 +152,15 @@ void _printdebug(const char *file, const char __attribute__((unused)) *function,
 	int s = sizeof(buffer) - 1;
 	const char *p;
 	va_list args;
-	int w, h;
-	int rc;
+	int w, h = 0; // make GCC happy
 
 	if (debuglevel > level)
 		return;
 
-	if (!(debug_mask & ((uint64_t)1 << cat)))
+	if (!(debug_mask[cat >> 6] & ((uint64_t)1 << (cat & 63))))
 		return;
 
-	if (!lock_initialized) {
-		rc = pthread_mutex_init(&debug_mutex, NULL);
-		if (rc == 0)
-			lock_initialized = 1;
-	}
-	if (lock_initialized)
-		pthread_mutex_lock(&debug_mutex);
+	lock_debug();
 
 	buffer[sizeof(buffer) - 1] = '\0';
 
@@ -174,15 +192,14 @@ void _printdebug(const char *file, const char __attribute__((unused)) *function,
 
 		printf("%04d-%02d-%02d %02d:%02d:%02d.%03d ", tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec, (int)(tv.tv_usec / 10000.0));
 	}
-	printf("%s%s:%4d %s: %s\033[0;39m", debug_cat[cat].color, file, line, debug_level[level], buffer);
+	printf("%s%s %4d %s-%s: %s\033[0;39m", debug_cat[cat].color, file, line, debug_cat[cat].name, debug_level[level], buffer);
 	if (debug_limit_scroll)
 		printf("\0337\033[%d;%dr\0338", 1, h);
 	if (print_console_text)
 		print_console_text();
 	fflush(stdout);
 
-	if (lock_initialized)
-		pthread_mutex_unlock(&debug_mutex);
+	unlock_debug();
 }
 
 const char *debug_amplitude(double level)
@@ -274,7 +291,7 @@ int parse_debug_opt(const char *optarg)
 		return -EINVAL;
 	}
 	if (dstring)
-		debug_mask = 0;
+		memset(debug_mask, 0, sizeof(debug_mask));
 	while((p = strsep(&dstring, ","))) {
 		for (i = 0; debug_cat[i].name; i++) {
 			if (!strcasecmp(p, debug_cat[i].name))
@@ -285,7 +302,7 @@ int parse_debug_opt(const char *optarg)
 			free(dup);
 			return -EINVAL;
 		}
-		debug_mask |= ((uint64_t)1 << i);
+		debug_mask[i >> 6] |= ((uint64_t)1 << (i & 63));
 	}
 
 	free(dup);

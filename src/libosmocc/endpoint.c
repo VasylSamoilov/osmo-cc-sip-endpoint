@@ -568,6 +568,18 @@ static void notify_ind(osmo_cc_call_t *call, osmo_cc_msg_t *msg)
 	forward_to_ul(call, msg);
 }
 
+static void update_req(osmo_cc_call_t *call, osmo_cc_msg_t *msg)
+{
+	/* to lower layer */
+	forward_to_ll(call, msg);
+}
+
+static void update_cnf(osmo_cc_call_t *call, osmo_cc_msg_t *msg)
+{
+	/* to upper layer */
+	forward_to_ul(call, msg);
+}
+
 static void disc_req(osmo_cc_call_t *call, osmo_cc_msg_t *msg)
 {
 	/* change state */
@@ -853,6 +865,10 @@ static struct statemachine {
 	 OSMO_CC_MSG_INFO_IND, info_ind},
 	{SBIT(OSMO_CC_STATE_ACTIVE),
 	 OSMO_CC_MSG_INFO_REQ, info_req},
+	{SBIT(OSMO_CC_STATE_ACTIVE),
+	 OSMO_CC_MSG_UPDATE_REQ, update_req},
+	{SBIT(OSMO_CC_STATE_ACTIVE),
+	 OSMO_CC_MSG_UPDATE_CNF, update_cnf},
 
 	/* call release */
 	{SBIT(OSMO_CC_STATE_INIT_OUT) | SBIT(OSMO_CC_STATE_INIT_IN) |
@@ -1072,6 +1088,36 @@ void osmo_cc_ul_msg(void *priv, uint32_t callref, osmo_cc_msg_t *msg)
 	osmo_cc_msg_list_enqueue(&call->sock_queue, msg, call->callref);
 }
 
+static void osmo_cc_help_name(void)
+{
+	printf("Name options:\n\n");
+
+	printf("name <name>\n");
+
+	printf("Allows to override endpoint name given by application.\n");
+}
+
+static int osmo_cc_set_name(osmo_cc_endpoint_t *ep, const char *text)
+{
+	if (!strncasecmp(text, "name", 4)) {
+		text += 4;
+		/* remove spaces after keyword */
+		while (*text) {
+			if (*text > 32)
+				break;
+			text++;
+		}
+	} else {
+		PDEBUG(DCC, DEBUG_ERROR, "Invalid name definition '%s'\n", text);
+		return -EINVAL;
+	}
+
+	free((char *)ep->local_name);
+	ep->local_name = strdup(text);
+
+	return 0;
+}
+
 static void osmo_cc_help_address(void)
 {
 	printf("Address options:\n\n");
@@ -1080,6 +1126,8 @@ static void osmo_cc_help_address(void)
 	printf("local [<IPv6 address>]:<port>\n");
 	printf("remote <IPv4 address>:<port>\n");
 	printf("remote [<IPv6 address>]:<port>\n\n");
+	printf("remote auto\n\n");
+	printf("remote none\n\n");
 
 	printf("These options can be used to define local and remote IP and port for the socket\n");
 	printf("interface. Note that IPv6 addresses must be enclosed by '[' and ']'.\n\n");
@@ -1090,6 +1138,9 @@ static void osmo_cc_help_address(void)
 	printf("If no remote address is given, the local IP is used. If the local port is %d,\n", OSMO_CC_DEFAULT_PORT);
 	printf("the remote port will be %d. If not, the remote port will be %d. This way it is\n", OSMO_CC_DEFAULT_PORT + 1, OSMO_CC_DEFAULT_PORT);
 	printf("possible to link two interfaces without any IP configuration required.\n\n");
+
+	printf("Use 'remote auto' to enable and 'remote none' to disable. This can be useful to\n");
+	printf("override application default.\n\n");
 }
 
 static int osmo_cc_set_address(osmo_cc_endpoint_t *ep, const char *text)
@@ -1122,6 +1173,11 @@ static int osmo_cc_set_address(osmo_cc_endpoint_t *ep, const char *text)
 		if (!strcasecmp(text, "auto")) {
 			PDEBUG(DCC, DEBUG_DEBUG, "setting automatic remote peer selection\n");
 			ep->remote_auto = 1;
+			return 0;
+		}
+		if (!strcasecmp(text, "none")) {
+			PDEBUG(DCC, DEBUG_DEBUG, "disable automatic remote peer selection\n");
+			ep->remote_auto = 0;
 			return 0;
 		}
 		ep->remote_auto = 0;
@@ -1220,6 +1276,7 @@ static int osmo_cc_set_rtp(osmo_cc_endpoint_t *ep, const char *text)
 				return -EINVAL;
 			}
 			from = from * 10 + *text - '0';
+			text++;
 		}
 
 		/* remove spaces after keyword */
@@ -1235,7 +1292,8 @@ static int osmo_cc_set_rtp(osmo_cc_endpoint_t *ep, const char *text)
 				PDEBUG(DCC, DEBUG_ERROR, "Given 'to' port in '%s' is invalid.\n", text);
 				return -EINVAL;
 			}
-			from = from * 10 + *text - '0';
+			to = to * 10 + *text - '0';
+			text++;
 		}
 
 		osmo_cc_set_rtp_ports(&ep->session_config, from, to);
@@ -1247,9 +1305,10 @@ static int osmo_cc_set_rtp(osmo_cc_endpoint_t *ep, const char *text)
 
 void osmo_cc_help(void)
 {
-	osmo_cc_help_screen();
+	osmo_cc_help_name();
 	osmo_cc_help_address();
 	osmo_cc_help_rtp();
+	osmo_cc_help_screen();
 }
 
 /* create a new endpoint instance */
@@ -1286,6 +1345,12 @@ int osmo_cc_new(osmo_cc_endpoint_t *ep, const char *version, const char *name, u
 
 	/* apply args */
 	for (i = 0; i < argc; i++) {
+		if (!strncasecmp(argv[i], "name", 4)) {
+			rc = osmo_cc_set_name(ep, argv[i]);
+			if (rc < 0) {
+				return rc;
+			}
+		} else
 		if (!strncasecmp(argv[i], "local", 5)) {
 			rc = osmo_cc_set_address(ep, argv[i]);
 			if (rc < 0) {

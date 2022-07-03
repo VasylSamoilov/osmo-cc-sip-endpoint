@@ -19,38 +19,48 @@
 #define DJOLLY		12
 #define DEURO		13
 #define DPOCSAG		14
-#define DFRAME		15
-#define DCALL		16
-#define DCC		17
-#define DDB		18
-#define DTRANS		19
-#define DDMS		20
-#define DSMS		21
-#define DSDR		22
-#define DUHD		23
-#define DSOAPY		24
-#define DWAVE		25
-#define DRADIO		26
-#define DAM791X		27
-#define DUART		28
-#define DDEVICE		29
-#define DDATENKLO	30
-#define DZEIT		31
-#define DSIM1		32
-#define DSIM2		33
-#define DSIMI		34
-#define DSIM7		35
-#define DMTP2		36
-#define DMTP3		37
-#define DMUP		38
-#define DROUTER		39
-#define DSTDERR		40
-#define DSS5		41
-#define DISDN		42
-#define DMISDN		43
-#define DDSS1		44
-#define DSIP		45
-#define DTEL		46
+#define DGOLAY		15
+#define DFUENF		16
+#define DFRAME		17
+#define DCALL		18
+#define DCC		19
+#define DDB		20
+#define DTRANS		21
+#define DDMS		22
+#define DSMS		23
+#define DSDR		24
+#define DUHD		25
+#define DSOAPY		26
+#define DWAVE		27
+#define DRADIO		28
+#define DAM791X		29
+#define DUART		30
+#define DDEVICE		31
+#define DDATENKLO	32
+#define DZEIT		33
+#define DSIM1		34
+#define DSIM2		35
+#define DSIMI		36
+#define DSIM7		37
+#define DMTP2		38
+#define DMTP3		39
+#define DMUP		40
+#define DROUTER		41
+#define DSTDERR		42
+#define DSS5		43
+#define DISDN		44
+#define DMISDN		45
+#define DDSS1		46
+#define DSIP		47
+#define DTEL		48
+#define DUK0		49
+#define DPH		50
+#define DDCF77		51
+#define DJITTER		52
+//NOTE: increment mask array, if 127 is exceeded
+
+void lock_debug(void);
+void unlock_debug(void);
 
 void get_win_size(int *w, int *h);
 
