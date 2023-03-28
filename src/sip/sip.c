@@ -97,6 +97,7 @@ static const char *state_names[] = {
 	"OUT-INVITE",
 	"IN-INVITE",
 	"CONNECT",
+	"OUT-DISC",
 	"OUT-RELEASE",
 };
 
@@ -394,6 +395,10 @@ end:
 	return ret;
 }
 
+/* this will release CC, if cc_isdn_cause or cc_sip_cause is set, and if CC is not yet released
+ * also this will release SIP, if isdn_cause or sip_cause is set, and if SIP is not yet released
+ * if no CANCEL / BYE is sent, call instance is released
+ */
 static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc_sip_cause, uint8_t isdn_cause, uint16_t sip_cause, const char *sip_cause_text)
 {
 	char isdn_cause_str[256] = "", sip_cause_str[256] = "";
@@ -406,7 +411,7 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 		sprintf(sip_cause_str, "SIP;cause=%d;text=\"%s\"", sip_cause, "");
 	}
 
-	if (cc_isdn_cause || cc_sip_cause) {
+	if (call->cc_callref && (cc_isdn_cause || cc_sip_cause)) {
 		/* create osmo-cc message */
 		if (call->state == SIP_STATE_OUT_RELEASE)
 			msg = osmo_cc_new_msg(OSMO_CC_MSG_REL_CNF);
@@ -421,6 +426,9 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 
 		/* send message to osmo-cc */
 		osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
+
+		/* unlink */
+		call->cc_callref = 0;
 	}
 
 	if (call->nua_handle && (isdn_cause || sip_cause)) {
@@ -799,16 +807,9 @@ static void disc_req(call_t *call, osmo_cc_msg_t *msg)
 		sip_cause = 486;
 	}
 
-	/* create osmo-cc message */
-	msg = osmo_cc_new_msg(OSMO_CC_MSG_REL_IND);
+	new_state(call, SIP_STATE_OUT_DISC);
 
-	/* cause */
-	osmo_cc_add_ie_cause(msg, location, isdn_cause, sip_cause, 0);
-
-	/* send message to osmo-cc */
-	osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
-
-	release_and_destroy(call, 0, 0, isdn_cause, sip_cause, "");
+	release_and_destroy(call, isdn_cause, sip_cause, isdn_cause, sip_cause, "");
 }
 
 static void rel_req(call_t *call, osmo_cc_msg_t *msg)
@@ -826,7 +827,7 @@ static void rel_req(call_t *call, osmo_cc_msg_t *msg)
 
 	new_state(call, SIP_STATE_OUT_RELEASE);
 
-	release_and_destroy(call, 0, 0, isdn_cause, sip_cause, "");
+	release_and_destroy(call, isdn_cause, sip_cause, isdn_cause, sip_cause, "");
 }
 
 void cc_message(osmo_cc_endpoint_t *ep, uint32_t callref, osmo_cc_msg_t *msg)
@@ -1511,14 +1512,11 @@ static void call_i_bye(call_t *call, nua_handle_t *nh, sip_t const *sip)
 	call_destroy(call);
 }
 
-static void call_r_bye(call_t *call, int status, char const *phrase, nua_handle_t *nh)
+static void call_r_bye(call_t *call, int status, char const *phrase)
 {
 	PDEBUG(DSIP, DEBUG_INFO, "Received BYE response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", nh);
-	nua_handle_destroy(nh);
-	call->nua_handle = NULL;
-	call_destroy(call);
+	release_and_destroy(call, 0, status, 0, 0, "");
 }
 
 static void call_i_cancel(call_t *call, nua_handle_t *nh)
@@ -1547,10 +1545,7 @@ static void call_r_cancel(call_t *call, int status, char const *phrase, nua_hand
 {
 	PDEBUG(DSIP, DEBUG_INFO, "Received CANCEL response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", nh);
-	nua_handle_destroy(nh);
-	call->nua_handle = NULL;
-	call_destroy(call);
+	release_and_destroy(call, 0, status, 0, 0, "");
 }
 
 static void call_i_state(call_t *call, int status, char const *phrase)
@@ -1677,7 +1672,7 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		call_i_bye(call, nh, sip);
 		break;
 	case nua_r_bye:
-		call_r_bye(call, status, phrase, nh);
+		call_r_bye(call, status, phrase);
 		break;
 	case nua_i_cancel:
 		call_i_cancel(call, nh);

@@ -23,11 +23,13 @@ enum stun_state {
 	STUN_STATE_FAILED,
 };
 
+// keep in sync with string array in sip.c!
 enum sip_state {
 	SIP_STATE_IDLE = 0,
 	SIP_STATE_OUT_INVITE,	/* invite sent, waiting for replies */
 	SIP_STATE_IN_INVITE,	/* invite received, sending replies */
 	SIP_STATE_CONNECT,	/* active call */
+	SIP_STATE_OUT_DISC,	/* outgoing disconnect, sending REL_IND */
 	SIP_STATE_OUT_RELEASE,	/* outgoing release, sending REL_CNF */
 };
 
