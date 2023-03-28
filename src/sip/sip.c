@@ -1369,14 +1369,32 @@ static void call_i_options(call_t *call, nua_handle_t *nh)
 
 static void call_r_options(call_t *call, int status, char const *phrase)
 {
+	osmo_cc_msg_t *msg;
+
 	PDEBUG(DSIP, DEBUG_INFO, "Received OPTIONS response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
-	if (status >= 200 && status <= 299) {
-		PDEBUG(DSIP, DEBUG_DEBUG, "options ok, scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
+	if (status >= 200 && status <= 499) {
+		PDEBUG(DSIP, DEBUG_DEBUG, "scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
 		/* restart option timer */
 		timer_start(&call->invite_option_timer, call->sip_ep->options_interval);
 		return;
 	}
+
+	PDEBUG(DSIP, DEBUG_DEBUG, "options failed, release call\n");
+
+	/* create osmo-cc message */
+	msg = osmo_cc_new_msg(OSMO_CC_MSG_REL_IND);
+
+	/* cause */
+	osmo_cc_add_ie_cause(msg, OSMO_CC_LOCATION_BEYOND_INTERWORKING, 0, status, 0);
+
+	/* send message to osmo-cc */
+	osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
+
+	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", call->nua_handle);
+	nua_handle_destroy(call->nua_handle);
+	call->nua_handle = NULL;
+	call_destroy(call);
 }
 
 // code stolen from freeswitch....
