@@ -679,7 +679,7 @@ static void alert_req(call_t *call, osmo_cc_msg_t *msg)
 	if (rc >= 0)
 		send_progress_sdp(call, sdp);
 
-	if (call->sip_ep->send_no_ringing_after_progress) {
+	if (call->sdp_sent && call->sip_ep->send_no_ringing_after_progress) {
 		PDEBUG(DSIP, DEBUG_DEBUG, "Sending no 180 'Ringing' after 183 'Session Progress' with SDP.\n");
 		return;
 	}
@@ -1541,7 +1541,7 @@ static void call_i_cancel(call_t *call, nua_handle_t *nh)
 	call_destroy(call);
 }
 
-static void call_r_cancel(call_t *call, int status, char const *phrase, nua_handle_t *nh)
+static void call_r_cancel(call_t *call, int status, char const *phrase)
 {
 	PDEBUG(DSIP, DEBUG_INFO, "Received CANCEL response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
@@ -1678,7 +1678,7 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		call_i_cancel(call, nh);
 		break;
 	case nua_r_cancel:
-		call_r_cancel(call, status, phrase, nh);
+		call_r_cancel(call, status, phrase);
 		break;
 	case nua_i_state:
 		call_i_state(call, status, phrase);

@@ -32,8 +32,8 @@ sip_endpoint_t *sip_ep = NULL;
 int num_kanal = 1;
 
 int sofia_debug = 0;
-int send_no_ringing_after_progress = 0;
-int receive_no_ringing_after_progress = 0;
+int send_no_ringing_after_progress = 1;
+int receive_no_ringing_after_progress = 1;
 const char *name = "sip";
 const char *user_agent = "osmo-cc-sip-endpoint";
 const char *local_user = NULL;
@@ -78,12 +78,13 @@ static void print_help()
 	debug_print_help();
 	printf(" -D --sofia-debug <level>\n");
 	printf("        A level of 0 is off, a level of 9 is full debugging. (default = %d)\n", sofia_debug);
-	printf("    --send-ner\n");
-	printf("        Do not send extra ringing response (180), after progress response (183)\n");
-	printf("        was sent.\n");
-	printf("    --receive-ner\n");
-	printf("        Do not expect to receive extra ringing response (180), after progress\n");
-	printf("        response (183) was received.\n");
+	printf("    --send-rap\n");
+	printf("        Send extra ringing response (180), after progress response (183) was\n");
+	printf("        sent. \n");
+	printf("    --receive-rap\n");
+	printf("        Expect to receive extra ringing response (180), after progress response\n");
+	printf("        (183) was received. By default, progress response is treated as\n");
+	printf("        ringing.\n");
 	printf(" -n --name <interface name>\n");
 	printf("        Give name of this interface. It will be sent in each call towards\n");
 	printf("        remote interface. (default = '%s')\n", name);
@@ -139,8 +140,8 @@ static void print_help()
 	printf("        Pass arguments to Osmo-CC endpoint. Use '-cc help' for description.\n");
 }
 
-#define OPT_SEND_NER	256
-#define OPT_RECEIVE_NER	257
+#define OPT_SEND_RAP	256
+#define OPT_RECEIVE_RAP	257
 #define OPT_LOCAL_REG	258
 #define OPT_REMOTE_REG	259
 #define OPT_REMOTE_SIP	260
@@ -157,8 +158,8 @@ static void add_options(void)
 	option_add('h', "help", 0);
 	option_add('v', "verbose", 1);
 	option_add('D', "sofia-debug", 1);
-	option_add(OPT_SEND_NER, "send-ner", 0);
-	option_add(OPT_RECEIVE_NER, "receive-ner", 0);
+	option_add(OPT_SEND_RAP, "send-rap", 0);
+	option_add(OPT_RECEIVE_RAP, "receive-rap", 0);
 	option_add('n', "name", 1);
 	option_add('l', "local", 1);
 	option_add('r', "remote", 1);
@@ -205,11 +206,11 @@ static int handle_options(int short_option, int argi, char **argv)
 	case 'D':
 		sofia_debug = atoi(argv[argi]);
 		break;
-	case OPT_SEND_NER:
-		send_no_ringing_after_progress = 1;
+	case OPT_SEND_RAP:
+		send_no_ringing_after_progress = 0;
 		break;
-	case OPT_RECEIVE_NER:
-		receive_no_ringing_after_progress = 1;
+	case OPT_RECEIVE_RAP:
+		receive_no_ringing_after_progress = 0;
 		break;
 	case 'n':
 		name = options_strdup(argv[argi]);
