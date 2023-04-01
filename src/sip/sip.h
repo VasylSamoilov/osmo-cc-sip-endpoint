@@ -74,6 +74,7 @@ typedef struct sip_endpoint {
 	int		stun_interval;
 	struct timer	stun_retry_timer;
 	struct timer	register_retry_timer;
+	struct timer	register_expire_timer;
 	struct timer	register_option_timer;
 
 	/* SIP stack */
