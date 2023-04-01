@@ -932,17 +932,32 @@ void cc_message(osmo_cc_endpoint_t *ep, uint32_t callref, osmo_cc_msg_t *msg)
  * messages from SIP stack
  */
 
+void block_address(const char *block_failure, const char *src_addr)
+{
+	char command[256];
+
+	sprintf(command, block_failure, src_addr);
+	PDEBUG(DSIP, DEBUG_NOTICE, "Blocking due to failed authentication attempt: %s\n", command);
+
+	system(command);
+}
+
 static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_handle_t *nh, sip_t const *sip)
 {
-	PDEBUG(DSIP, DEBUG_INFO, "Received REGISTER (registration)\n");
-
 	nua_saved_event_t saved[1];
 	nua_save_event(nua, saved);
 	nua_event_data_t const *data = nua_event_data(saved);
+	su_addrinfo_t *addrinfo = msg_addrinfo(data->e_msg);
 	sip_authorization_t const *authorization;
-	char contact_user[256] = "", contact_peer[256] = "";
+	char src_addr[256];
+	char contact_user[256] = "", contact_peer[512] = "";
 	const char *auth_text = NULL;
 	char auth_str[256] = "";
+
+	PDEBUG(DSIP, DEBUG_INFO, "Received REGISTER (registration)\n");
+
+	getnameinfo(addrinfo->ai_addr, (socklen_t)addrinfo->ai_addrlen, src_addr, sizeof(src_addr), NULL, 0, NI_NUMERICHOST);
+	PDEBUG(DSIP, DEBUG_DEBUG, " -> from source address: %s\n", src_addr);
 
 	if (!sip->sip_contact || !sip->sip_contact->m_url || !sip->sip_contact->m_url->url_host) {
 		PDEBUG(DSIP, DEBUG_NOTICE, "Not found, because we don't have a contact line");
@@ -957,17 +972,15 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	if (sip->sip_contact->m_url->url_user)
 		strcpy(contact_user, sip->sip_contact->m_url->url_user);
 	if (sip_ep->remote_nat_sip) {
-		su_addrinfo_t *addrinfo = msg_addrinfo(data->e_msg);
-		getnameinfo(addrinfo->ai_addr, (socklen_t)addrinfo->ai_addrlen, contact_peer, sizeof(contact_peer), NULL, 0, NI_NUMERICHOST);
 		switch (addrinfo->ai_addr->sa_family) {
 		case AF_INET:
-			sprintf(strchr(contact_peer, '\0'), ":%d", ntohs(((struct sockaddr_in *) addrinfo->ai_addr)->sin_port));
+			sprintf(contact_peer, "%s:%d", src_addr, ntohs(((struct sockaddr_in *) addrinfo->ai_addr)->sin_port));
 			break;
 		case AF_INET6:
-			sprintf(strchr(contact_peer, '\0'), ":%d", ntohs(((struct sockaddr_in6 *) addrinfo->ai_addr)->sin6_port));
+			sprintf(contact_peer, "[%s]:%d", src_addr, ntohs(((struct sockaddr_in6 *) addrinfo->ai_addr)->sin6_port));
 			break;
 		}
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> contact %s@%s (given by UDP source)\n", contact_user, contact_peer);
+		PDEBUG(DSIP, DEBUG_DEBUG, " -> contact %s@%s (given by source address)\n", contact_user, contact_peer);
 	} else {
 		if (sip->sip_contact->m_url->url_host) {
 			// FIXME: unstable/might not work with IPv6
@@ -1030,6 +1043,9 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 //	PDEBUG(DSIP, DEBUG_DEBUG, "nua_handle %p (register)\n", nh);
 	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p (register)\n", nh);
 	nua_handle_destroy(nh);
+
+	if (sip_ep->block_failure && status == 403)
+		block_address(sip_ep->block_failure, src_addr);
 }
 
 static void ep_r_register(sip_endpoint_t *sip_ep, int status, char const *phrase, nua_handle_t *nh, sip_t const *sip)
@@ -1121,10 +1137,15 @@ static void ep_r_options(sip_endpoint_t __attribute__((unused)) *sip_ep, int sta
 #endif
 }
 
-static void call_i_invite(call_t *call, nua_handle_t *nh, sip_t const *sip)
+static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const *sip)
 {
+	nua_saved_event_t saved[1];
+	nua_save_event(nua, saved);
+	nua_event_data_t const *data = nua_event_data(saved);
+	su_addrinfo_t *addrinfo = msg_addrinfo(data->e_msg);
 	const char *from = "", *to = "", *from_name = "", *to_name = "";
 	sip_authorization_t const *authorization;
+	char src_addr[256];
 	const char *auth_text = NULL;
 	char auth_str[256] = "";
 	osmo_cc_msg_t *msg;
@@ -1147,6 +1168,10 @@ static void call_i_invite(call_t *call, nua_handle_t *nh, sip_t const *sip)
 		PDEBUG(DSIP, DEBUG_INFO, "Received RE-INVITE (callref %d)\n", call->cc_callref);
 	else
 		PDEBUG(DSIP, DEBUG_INFO, "Received INVITE (callref %d)\n", call->cc_callref);
+
+	getnameinfo(addrinfo->ai_addr, (socklen_t)addrinfo->ai_addrlen, src_addr, sizeof(src_addr), NULL, 0, NI_NUMERICHOST);
+	PDEBUG(DSIP, DEBUG_DEBUG, " -> from source address: %s\n", src_addr);
+
 	PDEBUG(DSIP, DEBUG_DEBUG, " -> From = %s '%s'\n", from, from_name);
 	PDEBUG(DSIP, DEBUG_DEBUG, " -> To = %s '%s'\n", to, to_name);
 
@@ -1169,6 +1194,9 @@ static void call_i_invite(call_t *call, nua_handle_t *nh, sip_t const *sip)
 		nua_respond(nh, status, auth_text, SIPTAG_CONTACT(sip->sip_contact), TAG_IF(auth_str[0], SIPTAG_PROXY_AUTHENTICATE_STR(auth_str)), TAG_END());
 		nua_handle_destroy(nh);
 		call_destroy(call);
+		if (call->sip_ep->block_failure && status == 403)
+
+			block_address(call->sip_ep->block_failure, src_addr);
 		return;
 	}
 	call->sip_ep->invite_nonce[0] = '\0';
@@ -1651,7 +1679,7 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		PDEBUG(DSIP, DEBUG_DEBUG, "error received\n");
 		break;
 	case nua_i_invite:
-		call_i_invite(call, nh, sip);
+		call_i_invite(call, nua, nh, sip);
 		break;
 	case nua_r_invite:
 		call_r_invite(call, status, phrase, nh, sip);
@@ -1798,7 +1826,7 @@ static void register_option_timeout(struct timer *timer)
 		TAG_END());
 }
 
-sip_endpoint_t *sip_endpoint_create(const char *user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, const char *name, const char *local_user, const char *local_peer, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int options_interval, int stun_interval, int expires)
+sip_endpoint_t *sip_endpoint_create(const char *user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, const char *name, const char *local_user, const char *local_peer, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int options_interval, int stun_interval, int expires, const char *block_failure)
 {
 	sip_endpoint_t *sip_ep;
 	char local[256];
@@ -1833,6 +1861,8 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, int send_no_ringing_
 	sip_ep->auth_user = auth_user;
 	sip_ep->auth_password = auth_password;
 	sip_ep->auth_realm = auth_realm;
+
+	sip_ep->block_failure = block_failure;
 
 	if (public_ip)
 		strncpy(sip_ep->public_ip, public_ip, sizeof(sip_ep->public_ip) - 1);

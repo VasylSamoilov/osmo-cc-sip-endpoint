@@ -58,6 +58,7 @@ int register_interval = 600;
 int options_interval = 60;
 int stun_interval = 60;
 int expires = 0;
+const char *block_failure = NULL;
 #define MAX_CC_ARGS 1024
 static int cc_argc = 0;
 static const char *cc_argv[MAX_CC_ARGS];
@@ -136,6 +137,9 @@ static void print_help()
 	printf("        Alter intervals, if needed.\n");
 	printf(" -U --user-endpoint <string>\n");
 	printf("        Any string that is used as user agent. (default = '%s')\n", user_agent);
+	printf("    --block-failure \"iptables -A INPUT -s %%s -j DROP\"\n");
+	printf("        Define a command to execute, if authentication fails. '%%s' will be\n");
+	printf("        replaced by the IP addess of the remote peer.\n");
 	printf(" -C --cc \"<osmo-cc arg>\" [--cc ...]\n");
 	printf("        Pass arguments to Osmo-CC endpoint. Use '-cc help' for description.\n");
 }
@@ -152,6 +156,7 @@ static void print_help()
 #define OPT_OPT_INTER	265
 #define OPT_STUN_INTER	266
 #define OPT_EXPIRES	267
+#define OPT_BLOCK_FAIL	268
 
 static void add_options(void)
 {
@@ -180,6 +185,7 @@ static void add_options(void)
 	option_add(OPT_EXPIRES, "expires", 1);
 	option_add('U', "user-agent", 1);
 	option_add('C', "cc", 1);
+	option_add(OPT_BLOCK_FAIL, "block-failure", 1);
 }
 
 static int handle_options(int short_option, int argi, char **argv)
@@ -299,6 +305,9 @@ static int handle_options(int short_option, int argi, char **argv)
 		}
 		cc_argv[cc_argc++] = options_strdup(argv[argi]);
 		break;
+	case OPT_BLOCK_FAIL:
+		block_failure = options_strdup(argv[argi]);
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -355,7 +364,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (!cc_argc || !!strncasecmp(cc_argv[0], "help", 4)) {
-		sip_ep = sip_endpoint_create(user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, name, local_user, local_peer, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires);
+		sip_ep = sip_endpoint_create(user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, name, local_user, local_peer, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
 		if (!sip_ep) {
 			PDEBUG(DSIP, DEBUG_ERROR, "SIP initializing failed!\n");
 			goto error;
