@@ -932,12 +932,12 @@ void cc_message(osmo_cc_endpoint_t *ep, uint32_t callref, osmo_cc_msg_t *msg)
  * messages from SIP stack
  */
 
-void block_address(const char *block_failure, const char *src_addr)
+void block_address(const char *block_failure, const char *src_addr, const char *why)
 {
 	char command[256];
 
 	sprintf(command, block_failure, src_addr);
-	PDEBUG(DSIP, DEBUG_NOTICE, "Blocking due to failed authentication attempt: %s\n", command);
+	PDEBUG(DSIP, DEBUG_NOTICE, "Blocking due to %s: \"%s\"\n", why, command);
 
 	system(command);
 }
@@ -951,6 +951,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	sip_authorization_t const *authorization;
 	char src_addr[256];
 	char contact_user[256] = "", contact_peer[512] = "";
+	char user_agent[256];
 	const char *auth_text = NULL;
 	char auth_str[256] = "";
 
@@ -993,6 +994,23 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 		PDEBUG(DSIP, DEBUG_DEBUG, " -> contact %s@%s (given by remote)\n", contact_user, contact_peer);
 	}
 
+	if (sip->sip_user_agent && sip->sip_user_agent->g_string) {
+		strncpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
+		user_agent[sizeof(user_agent) - 1] = '\0';
+		PDEBUG(DSIP, DEBUG_DEBUG, " -> User Agent \"%s\"\n", user_agent);
+	}
+
+	if (sip_ep->remote_user_agent && !!strcmp(user_agent, sip_ep->remote_user_agent)) {
+		if (sip_ep->block_failure)
+			block_address(sip_ep->block_failure, src_addr, "invalid remote user agent");
+		PDEBUG(DSIP, DEBUG_INFO, "Sending REGISTER response: %d %s (registration) because user agnet does not match\n", SIP_403_FORBIDDEN);
+		nua_respond(nh, SIP_403_FORBIDDEN, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
+		nua_destroy_event(saved);
+		PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p (register)\n", nh);
+		nua_handle_destroy(nh);
+		return;
+	}
+
 	if (!sip_ep->local_register) {
 		PDEBUG(DSIP, DEBUG_DEBUG, "forbidden, because we don't accept registration");
 		PDEBUG(DSIP, DEBUG_INFO, "Sending REGISTER response: %d %s (registration)\n", SIP_403_FORBIDDEN);
@@ -1031,7 +1049,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 			sip_ep->remote_peer = NULL;
 		}
 		if (sip->sip_expires && sip->sip_expires->ex_delta > 0) {
-			PDEBUG(DSIP, DEBUG_DEBUG, "Starting expire timer with extra 10 seconds: %d.\n", (int)sip->sip_expires->ex_delta + 10);
+			PDEBUG(DSIP, DEBUG_DEBUG, "Starting expire timer with extra 10 seconds: %d seconds\n", (int)sip->sip_expires->ex_delta + 10);
 			timer_start(&sip_ep->register_expire_timer, sip->sip_expires->ex_delta + 10);
 		}
 	}
@@ -1045,7 +1063,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	nua_handle_destroy(nh);
 
 	if (sip_ep->block_failure && status == 403)
-		block_address(sip_ep->block_failure, src_addr);
+		block_address(sip_ep->block_failure, src_addr, "failed authentication");
 }
 
 static void ep_r_register(sip_endpoint_t *sip_ep, int status, char const *phrase, nua_handle_t *nh, sip_t const *sip)
@@ -1146,6 +1164,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	const char *from = "", *to = "", *from_name = "", *to_name = "";
 	sip_authorization_t const *authorization;
 	char src_addr[256];
+	char user_agent[256] = "";
 	const char *auth_text = NULL;
 	char auth_str[256] = "";
 	osmo_cc_msg_t *msg;
@@ -1189,14 +1208,30 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		auth_text = "Authentication not required";
 	}
 
+	if (sip->sip_user_agent && sip->sip_user_agent->g_string) {
+		strncpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
+		user_agent[sizeof(user_agent) - 1] = '\0';
+		PDEBUG(DSIP, DEBUG_DEBUG, " -> User Agent \"%s\"\n", user_agent);
+	}
+
+	if (call->sip_ep->remote_user_agent && !!strcmp(user_agent, call->sip_ep->remote_user_agent)) {
+		if (call->sip_ep->block_failure)
+			block_address(call->sip_ep->block_failure, src_addr, "invalid remote user agent");
+		PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d) because user agent does not match\n", SIP_403_FORBIDDEN, call->cc_callref);
+		nua_respond(nh, SIP_403_FORBIDDEN, SIPTAG_CONTACT(sip->sip_contact), TAG_END());
+		nua_handle_destroy(nh);
+		call_destroy(call);
+		return;
+	}
+
 	if (status != 200) {
+		if (call->sip_ep->block_failure && status == 403)
+
+			block_address(call->sip_ep->block_failure, src_addr, "failed authentication");
 		PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", status, auth_text, call->cc_callref);
 		nua_respond(nh, status, auth_text, SIPTAG_CONTACT(sip->sip_contact), TAG_IF(auth_str[0], SIPTAG_PROXY_AUTHENTICATE_STR(auth_str)), TAG_END());
 		nua_handle_destroy(nh);
 		call_destroy(call);
-		if (call->sip_ep->block_failure && status == 403)
-
-			block_address(call->sip_ep->block_failure, src_addr);
 		return;
 	}
 	call->sip_ep->invite_nonce[0] = '\0';
@@ -1826,7 +1861,7 @@ static void register_option_timeout(struct timer *timer)
 		TAG_END());
 }
 
-sip_endpoint_t *sip_endpoint_create(const char *user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, const char *name, const char *local_user, const char *local_peer, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int options_interval, int stun_interval, int expires, const char *block_failure)
+sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, const char *name, const char *local_user, const char *local_peer, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int options_interval, int stun_interval, int expires, const char *block_failure)
 {
 	sip_endpoint_t *sip_ep;
 	char local[256];
@@ -1863,6 +1898,7 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, int send_no_ringing_
 	sip_ep->auth_realm = auth_realm;
 
 	sip_ep->block_failure = block_failure;
+	sip_ep->remote_user_agent = remote_user_agent;
 
 	if (public_ip)
 		strncpy(sip_ep->public_ip, public_ip, sizeof(sip_ep->public_ip) - 1);

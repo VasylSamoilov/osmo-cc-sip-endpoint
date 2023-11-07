@@ -36,6 +36,7 @@ int send_no_ringing_after_progress = 1;
 int receive_no_ringing_after_progress = 1;
 const char *name = "sip";
 const char *user_agent = "osmo-cc-sip-endpoint";
+const char *remote_user_agent = NULL;
 const char *local_user = NULL;
 const char *local_peer = NULL;
 const char *remote_user = NULL;
@@ -135,11 +136,14 @@ static void print_help()
 	printf("    --stun-interval <seconds> (default = %d seconds)\n", stun_interval);
 	printf("    --expires <seconds> | 0 (default = %d seconds)\n", expires);
 	printf("        Alter intervals, if needed.\n");
-	printf(" -U --user-endpoint <string>\n");
+	printf(" -U --user-agent \"<string>\"\n");
 	printf("        Any string that is used as user agent. (default = '%s')\n", user_agent);
+	printf("    --remote-user-agent \"<string>\"\n");
+	printf("        Allow given remote user agent only. (default = any agent allowed)\n");
 	printf("    --block-failure \"iptables -A INPUT -s %%s -j DROP\"\n");
 	printf("        Define a command to execute, if authentication fails. '%%s' will be\n");
-	printf("        replaced by the IP addess of the remote peer.\n");
+	printf("        replaced by the IP addess of the remote peer. If remote user agent is\n");
+	printf("        given and does not match, this command is executed also.\n");
 	printf(" -C --cc \"<osmo-cc arg>\" [--cc ...]\n");
 	printf("        Pass arguments to Osmo-CC endpoint. Use '-cc help' for description.\n");
 }
@@ -156,7 +160,8 @@ static void print_help()
 #define OPT_OPT_INTER	265
 #define OPT_STUN_INTER	266
 #define OPT_EXPIRES	267
-#define OPT_BLOCK_FAIL	268
+#define OPT_REM_AGENT	268
+#define OPT_BLOCK_FAIL	269
 
 static void add_options(void)
 {
@@ -185,6 +190,7 @@ static void add_options(void)
 	option_add(OPT_EXPIRES, "expires", 1);
 	option_add('U', "user-agent", 1);
 	option_add('C', "cc", 1);
+	option_add(OPT_REM_AGENT, "remote-user-agent", 1);
 	option_add(OPT_BLOCK_FAIL, "block-failure", 1);
 }
 
@@ -294,6 +300,9 @@ static int handle_options(int short_option, int argi, char **argv)
 	case 'U':
 		user_agent = options_strdup(argv[argi]);
 		break;
+	case OPT_REM_AGENT:
+		remote_user_agent = options_strdup(argv[argi]);
+		break;
 	case 'C':
 		if (!strcasecmp(argv[argi], "help")) {
 			osmo_cc_help();
@@ -364,7 +373,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (!cc_argc || !!strncasecmp(cc_argv[0], "help", 4)) {
-		sip_ep = sip_endpoint_create(user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, name, local_user, local_peer, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
+		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, name, local_user, local_peer, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
 		if (!sip_ep) {
 			PDEBUG(DSIP, DEBUG_ERROR, "SIP initializing failed!\n");
 			goto error;
