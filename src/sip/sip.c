@@ -1308,6 +1308,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	/* create endpoint */
 	osmo_cc_call_t *cc_call = osmo_cc_call_new(&call->sip_ep->cc_ep);
 	call->cc_callref = cc_call->callref;
+	PDEBUG(DSIP, DEBUG_INFO, "New callref created. (callref %d)\n", call->cc_callref);
 
 	new_state(call, SIP_STATE_IN_INVITE);
 
