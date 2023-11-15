@@ -403,6 +403,7 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 {
 	char isdn_cause_str[256] = "", sip_cause_str[256] = "";
 	osmo_cc_msg_t *msg;
+	uint32_t cc_callref = call->cc_callref;
 
 	if (isdn_cause) {
 		sprintf(isdn_cause_str, "Q.850;cause=%d;text=\"%s\"", isdn_cause, "");
@@ -411,7 +412,7 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 		sprintf(sip_cause_str, "SIP;cause=%d;text=\"%s\"", sip_cause, "");
 	}
 
-	if (call->cc_callref && (cc_isdn_cause || cc_sip_cause)) {
+	if (cc_callref && (cc_isdn_cause || cc_sip_cause)) {
 		/* create osmo-cc message */
 		if (call->state == SIP_STATE_OUT_RELEASE)
 			msg = osmo_cc_new_msg(OSMO_CC_MSG_REL_CNF);
@@ -425,7 +426,7 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 		osmo_cc_add_ie_cause(msg, OSMO_CC_LOCATION_BEYOND_INTERWORKING, cc_isdn_cause, cc_sip_cause, 0);
 
 		/* send message to osmo-cc */
-		osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
+		osmo_cc_ll_msg(&call->sip_ep->cc_ep, cc_callref, msg);
 
 		/* unlink */
 		call->cc_callref = 0;
@@ -433,7 +434,7 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 
 	if (call->nua_handle && (isdn_cause || sip_cause)) {
 		if (call->state == SIP_STATE_IN_INVITE) {
-			PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", sip_cause, sip_cause_text, call->cc_callref);
+			PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", sip_cause, sip_cause_text, cc_callref);
 			nua_respond(call->nua_handle, (sip_cause < 300) ? 486 : sip_cause, sip_cause_text, // if no usable sip_cause, use 486 (Busy Here) 
 				TAG_IF(isdn_cause_str[0], SIPTAG_REASON_STR(isdn_cause_str)),
 				TAG_END());
