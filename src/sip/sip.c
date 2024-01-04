@@ -713,8 +713,10 @@ static void setup_rsp(call_t *call, osmo_cc_msg_t *msg)
 			sdp = sdp_replace_contact(sdp, call->sip_ep->public_ip);
 			PDEBUG(DSIP, DEBUG_DEBUG, " -> Modify Contact line(s) of SDP:\n");
 		}
+		/* Prevent use-after-free bug, by cloning sdp before freeing sdp_response. */
+		sdp = strdup(sdp);
 		free(call->sdp_response);
-		call->sdp_response = strdup(sdp);
+		call->sdp_response = (char*)sdp;
 		osmo_cc_debug_sdp(sdp);
 	} else
 		PDEBUG(DSIP, DEBUG_INFO, "There was no SDP received during PROC/ALERT/PROGRESS/SETUP-RSP from Osmo-CC. The call will fail due to missing SDP. (callref %d)\n", call->cc_callref);
