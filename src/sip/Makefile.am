@@ -9,9 +9,9 @@ osmo_cc_sip_endpoint_SOURCES = \
 
 osmo_cc_sip_endpoint_LDADD = \
 	$(COMMON_LA) \
-	../libdebug/libdebug.a \
 	../liboptions/liboptions.a \
-	../libtimer/libtimer.a \
-	../libosmocc/libosmocc.a \
+	../liblogging/liblogging.a \
+	$(LIBOSMOCORE_LIBS) \
+	$(LIBOSMOCC_LIBS) \
 	$(SOFIA_LIBS)
 

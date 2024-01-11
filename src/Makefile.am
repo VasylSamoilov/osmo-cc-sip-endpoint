@@ -2,8 +2,6 @@ AUTOMAKE_OPTIONS = foreign
 
 SUBDIRS = \
 	liboptions \
-	libdebug \
-	libtimer \
-	libosmocc \
+	liblogging \
 	sip
 

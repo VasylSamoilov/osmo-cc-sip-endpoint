@@ -85,11 +85,12 @@ PKG_CHECK_MODULES(SOFIA, sofia-sip-ua >= 1.12)
 AC_CHECK_LIB([m], [main])
 AC_CHECK_LIB([pthread], [main])
 
+PKG_CHECK_MODULES(LIBOSMOCORE, libosmocore >= 1.9.0)
+PKG_CHECK_MODULES(LIBOSMOCC, libosmocc >= 1.0.0)
+
 AC_OUTPUT(
 	src/liboptions/Makefile
-	src/libdebug/Makefile
-	src/libtimer/Makefile
-	src/libosmocc/Makefile
+	src/liblogging/Makefile
 	src/sip/Makefile
 	src/Makefile
 	Makefile)

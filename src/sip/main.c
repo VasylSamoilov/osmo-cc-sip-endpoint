@@ -24,7 +24,8 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include "../libdebug/debug.h"
+#include <osmocom/core/select.h>
+#include "../liblogging/logging.h"
 #include "../liboptions/options.h"
 #include "sip.h"
 
@@ -77,7 +78,7 @@ static void print_help()
 	printf(" --config [~/]<path to config file>\n");
 	printf("        Give a config file to use. If it starts with '~/', path is at home dir.\n");
 	printf("        Each line in config file is one option, '-' or '--' must not be given!\n");
-	debug_print_help();
+	logging_print_help();
 	printf(" -D --sofia-debug <level>\n");
 	printf("        A level of 0 is off, a level of 9 is full debugging. (default = %d)\n", sofia_debug);
 	printf("    --send-rap\n");
@@ -205,11 +206,9 @@ static int handle_options(int short_option, int argi, char **argv)
 		print_help();
 		return 0;
 	case 'v':
-		if (!strcasecmp(argv[argi], "list")) {
-	                debug_list_cat();
+		rc = parse_logging_opt(argv[argi]);
+		if (rc > 0)
 			return 0;
-		}
-		rc = parse_debug_opt(argv[argi]);
 		if (rc < 0) {
 			fprintf(stderr, "Failed to parse debug option, please use -h for help.\n");
 			return rc;
@@ -338,6 +337,8 @@ int main(int argc, char *argv[])
 {
 	int argi, rc;
 
+	logging_init();
+
 	cc_argv[cc_argc++] = options_strdup("remote auto");
 
         /* handle options / config file */
@@ -358,24 +359,24 @@ int main(int argc, char *argv[])
 		remote_auth = 1;
 
 	if (!local_peer) {
-		PDEBUG(DSIP, DEBUG_ERROR, "You must specify local SIP peer!\n");
+		LOGP(DSIP, LOGL_ERROR, "You must specify local SIP peer!\n");
 		goto error;
 	}
 
 	if (!remote_peer && !local_register) {
-		PDEBUG(DSIP, DEBUG_ERROR, "You must specify remote SIP peer!\n");
+		LOGP(DSIP, LOGL_ERROR, "You must specify remote SIP peer!\n");
 		goto error;
 	}
 
 	if (!auth_user && local_auth) {
-		PDEBUG(DSIP, DEBUG_ERROR, "You must specify authentication parameters!\n");
+		LOGP(DSIP, LOGL_ERROR, "You must specify authentication parameters!\n");
 		goto error;
 	}
 
 	if (!cc_argc || !!strncasecmp(cc_argv[0], "help", 4)) {
 		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, name, local_user, local_peer, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
 		if (!sip_ep) {
-			PDEBUG(DSIP, DEBUG_ERROR, "SIP initializing failed!\n");
+			LOGP(DSIP, LOGL_ERROR, "SIP initializing failed!\n");
 			goto error;
 		}
 	}
@@ -390,13 +391,13 @@ int main(int argc, char *argv[])
 	signal(SIGPIPE, sighandler);
 
 	while (!quit) {
-		int w;
-		process_timer();
+		int work;
 		sip_handle(sip_ep);
 		do {
-			w = 0;
-			w |= osmo_cc_handle();
-		} while (w);
+			work = 0;
+			work |= osmo_cc_handle();
+		} while (work);
+		osmo_select_main(1);
 		usleep(1000);
 	}
 

@@ -1,6 +1,6 @@
 
-#include "../libtimer/timer.h"
-#include "../libosmocc/endpoint.h"
+#include <osmocom/core/timer.h>
+#include <osmocom/cc/endpoint.h>
 #include <sofia-sip/nua.h>
 #include <sofia-sip/stun.h>
 
@@ -74,10 +74,10 @@ typedef struct sip_endpoint {
 	int		register_interval;
 	int		options_interval;
 	int		stun_interval;
-	struct timer	stun_retry_timer;
-	struct timer	register_retry_timer;
-	struct timer	register_expire_timer;
-	struct timer	register_option_timer;
+	struct osmo_timer_list	stun_retry_timer;
+	struct osmo_timer_list	register_retry_timer;
+	struct osmo_timer_list	register_expire_timer;
+	struct osmo_timer_list	register_option_timer;
 
 	/* SIP stack */
 	su_root_t	*su_root;
@@ -108,7 +108,7 @@ typedef struct sip_call {
 
 	nua_handle_t	*nua_handle;
 
-	struct timer	invite_option_timer;
+	struct osmo_timer_list	invite_option_timer;
 
 	char		*sdp_request, *sdp_response;
 	int		sdp_sent;

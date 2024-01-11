@@ -23,7 +23,11 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include "../libdebug/debug.h"
+#include <osmocom/core/select.h>
+#include <osmocom/core/timer.h>
+#include <osmocom/cc/session.h>
+#include <osmocom/cc/sdp.h>
+#include "../liblogging/logging.h"
 #include <sofia-sip/sip_status.h>
 #include <sofia-sip/su_log.h>
 #include <sofia-sip/sdp.h>
@@ -44,7 +48,7 @@
 
 #define NUTAG_WITH_THIS_MSG(msg) nutag_with, tag_ptr_v(msg)
 
-static void invite_option_timeout(struct timer *timer);
+static void invite_option_timeout(void *data);
 
 call_t *call_create(sip_endpoint_t *sip_ep)
 {
@@ -52,7 +56,7 @@ call_t *call_create(sip_endpoint_t *sip_ep)
 
 	call = calloc(1, sizeof(*call));
 	if (!call) {
-		PDEBUG(DSIP, DEBUG_ERROR, "No memory!\n");
+		LOGP(DSIP, LOGL_ERROR, "No memory!\n");
 		abort();
 	}
 
@@ -63,9 +67,9 @@ call_t *call_create(sip_endpoint_t *sip_ep)
 
 	call->sip_ep = sip_ep;
 
-	timer_init(&call->invite_option_timer, invite_option_timeout, call);
+	osmo_timer_setup(&call->invite_option_timer, invite_option_timeout, call);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "Created new call\n");
+	LOGP(DSIP, LOGL_DEBUG, "Created new call\n");
 
 	return call;
 }
@@ -85,11 +89,11 @@ void call_destroy(call_t *call)
 
 	free(call->sdp_request);
 	free(call->sdp_response);
-	timer_exit(&call->invite_option_timer);
+	osmo_timer_del(&call->invite_option_timer);
 
 	free(call);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "destroyed call instance\n");
+	LOGP(DSIP, LOGL_DEBUG, "destroyed call instance\n");
 }
 
 static const char *state_names[] = {
@@ -105,7 +109,7 @@ static void new_state(call_t *call, enum sip_state state)
 {
 	if (call->state == state)
 		return;
-	PDEBUG(DSIP, DEBUG_DEBUG, "Changing state %s -> %s\n", state_names[call->state], state_names[state]);
+	LOGP(DSIP, LOGL_DEBUG, "Changing state %s -> %s\n", state_names[call->state], state_names[state]);
 	call->state = state;
 }
 
@@ -124,7 +128,7 @@ static const char *sdp_replace_contact(const char *input, const char *address)
 		type = "IP6";
 		break;
 	default:
-		PDEBUG(DSIP, DEBUG_ERROR, "Public IP '%s' is not IPv4 nor IPv6, please correct config!\n", address);
+		LOGP(DSIP, LOGL_ERROR, "Public IP '%s' is not IPv4 nor IPv6, please correct config!\n", address);
 		return input;
 	}
 
@@ -196,14 +200,14 @@ static int authenticate(sip_endpoint_t *sip_ep, nua_handle_t *nh, sip_t const *s
 	char *cur;
 	char authentication[256] = "";
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "challenge order received\n");
+	LOGP(DSIP, LOGL_DEBUG, "challenge order received\n");
 
 	if (!sip_ep->authenticate_remote) {
-		PDEBUG(DSIP, DEBUG_NOTICE, "No remote authentication enabled, cannot authenticate us towards remote peer.\n");
+		LOGP(DSIP, LOGL_NOTICE, "No remote authentication enabled, cannot authenticate us towards remote peer.\n");
 		return -1;
 	}
 	if (!sip_ep->auth_user[0]) {
-		PDEBUG(DSIP, DEBUG_NOTICE, "No credentials available\n");
+		LOGP(DSIP, LOGL_NOTICE, "No credentials available\n");
 		return -1;
 	}
 
@@ -212,7 +216,7 @@ static int authenticate(sip_endpoint_t *sip_ep, nua_handle_t *nh, sip_t const *s
 	} else if (sip->sip_proxy_authenticate) {
 		authenticate = sip->sip_proxy_authenticate;
 	} else {
-		PDEBUG(DSIP, DEBUG_NOTICE, "No authentication header found\n");
+		LOGP(DSIP, LOGL_NOTICE, "No authentication header found\n");
 		return -1;
 	}
 
@@ -227,13 +231,13 @@ static int authenticate(sip_endpoint_t *sip_ep, nua_handle_t *nh, sip_t const *s
 	}
 
 	if (!scheme || !realm) {
-		PDEBUG(DSIP, DEBUG_NOTICE, "No scheme or no realm in authentication header found\n");
+		LOGP(DSIP, LOGL_NOTICE, "No scheme or no realm in authentication header found\n");
 		return -1;
 	}
 
 	snprintf(authentication, sizeof(authentication) - 1, "%s:%s:%s:%s", scheme, realm, sip_ep->auth_user, sip_ep->auth_password);
 	authentication[sizeof(authentication) - 1] = '\0';
-	PDEBUG(DSIP, DEBUG_DEBUG, "auth: '%s'\n", authentication);
+	LOGP(DSIP, LOGL_DEBUG, "auth: '%s'\n", authentication);
 
 	nua_authenticate(nh, /*SIPTAG_EXPIRES_STR("3600"),*/ NUTAG_AUTH(authentication), TAG_END());
 
@@ -299,7 +303,7 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 					*p = '\0';
 				}
 		
-				PDEBUG(DSIP, DEBUG_DEBUG, "Found in Auth header: %s = %s\n", var, val);
+				LOGP(DSIP, LOGL_DEBUG, "Found in Auth header: %s = %s\n", var, val);
 				if (!strcasecmp(var, "username")) {
 					username = strdup(val);
 				} else if (!strcasecmp(var, "realm")) {
@@ -348,7 +352,7 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 	/* perform hash */
 	snprintf(temp, sizeof(temp) - 1, "%s:%s:%s", check_user, realm, check_pass);
 	temp[sizeof(temp) - 1] = '\0';
-	PDEBUG(DSIP, DEBUG_DEBUG, "First hash: %s\n", temp);
+	LOGP(DSIP, LOGL_DEBUG, "First hash: %s\n", temp);
 	su_md5_init(&md5_ctx);
 	su_md5_strupdate(&md5_ctx, temp);
 	su_md5_hexdigest(&md5_ctx, first_digest);
@@ -356,7 +360,7 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 
 	snprintf(temp, sizeof(temp) - 1, "%s:%s", regstr, uri);
 	temp[sizeof(temp) - 1] = '\0';
-	PDEBUG(DSIP, DEBUG_DEBUG, "Second hash: %s\n", temp);
+	LOGP(DSIP, LOGL_DEBUG, "Second hash: %s\n", temp);
 	su_md5_init(&md5_ctx);
 	su_md5_strupdate(&md5_ctx, temp);
 	su_md5_hexdigest(&md5_ctx, second_digest);
@@ -367,7 +371,7 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 	else
 		snprintf(temp, sizeof(temp) - 1, "%s:%s:%s", first_digest, nonce, second_digest);
 	temp[sizeof(temp) - 1] = '\0';
-	PDEBUG(DSIP, DEBUG_DEBUG, "Third hash: %s\n", temp);
+	LOGP(DSIP, LOGL_DEBUG, "Third hash: %s\n", temp);
 	su_md5_init(&md5_ctx);
 	su_md5_strupdate(&md5_ctx, temp);
 	su_md5_hexdigest(&md5_ctx, third_digest);
@@ -434,20 +438,20 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 
 	if (call->nua_handle && (isdn_cause || sip_cause)) {
 		if (call->state == SIP_STATE_IN_INVITE) {
-			PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", sip_cause, sip_cause_text, cc_callref);
+			LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", sip_cause, sip_cause_text, cc_callref);
 			nua_respond(call->nua_handle, (sip_cause < 300) ? 486 : sip_cause, sip_cause_text, // if no usable sip_cause, use 486 (Busy Here) 
 				TAG_IF(isdn_cause_str[0], SIPTAG_REASON_STR(isdn_cause_str)),
 				TAG_END());
 		} else
 		if (call->state == SIP_STATE_OUT_INVITE) {
-			PDEBUG(DSIP, DEBUG_INFO, "Sending CANCEL (callref %d)\n", call->cc_callref);
+			LOGP(DSIP, LOGL_INFO, "Sending CANCEL (callref %d)\n", call->cc_callref);
 			nua_cancel(call->nua_handle,
 				TAG_IF(sip_cause_str[0], SIPTAG_REASON_STR(sip_cause_str)),
 				TAG_IF(isdn_cause_str[0], SIPTAG_REASON_STR(isdn_cause_str)),
 				TAG_END());
 			return;
 		} else {
-			PDEBUG(DSIP, DEBUG_INFO, "Sending BYE (callref %d)\n", call->cc_callref);
+			LOGP(DSIP, LOGL_INFO, "Sending BYE (callref %d)\n", call->cc_callref);
 			nua_bye(call->nua_handle,
 				TAG_IF(sip_cause_str[0], SIPTAG_REASON_STR(sip_cause_str)),
 				TAG_IF(isdn_cause_str[0], SIPTAG_REASON_STR(isdn_cause_str)),
@@ -457,7 +461,7 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 	}
 
 	if (call->nua_handle) {
-		PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", call->nua_handle);
+		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", call->nua_handle);
 		nua_handle_destroy(call->nua_handle);
 		call->nua_handle = NULL;
 	}
@@ -485,20 +489,20 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	int rc;
 
 	if (!call->sip_ep->remote_peer || !call->sip_ep->remote_peer[0]) {
-		PDEBUG(DSIP, DEBUG_NOTICE, "No remote peer set or no peer has registered to us.\n");
+		LOGP(DSIP, LOGL_NOTICE, "No remote peer set or no peer has registered to us.\n");
 		release_and_destroy(call, OSMO_CC_ISDN_CAUSE_DEST_OOO, 0, 0, 0, "");
 		return;
 	}
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE (callref %d)\n", call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending INVITE (callref %d)\n", call->cc_callref);
 
 	call->nua_handle = nua_handle(call->sip_ep->nua, NULL, TAG_END());
 	if (!call->nua_handle) {
-		PDEBUG(DSIP, DEBUG_ERROR, "Failed to create handle\n");
+		LOGP(DSIP, LOGL_ERROR, "Failed to create handle\n");
 		release_and_destroy(call, OSMO_CC_ISDN_CAUSE_TEMP_FAILURE, 0, 0, 0, "");
 		return;
 	}
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> new nua_handle %p\n", call->nua_handle);
+	LOGP(DSIP, LOGL_DEBUG, " -> new nua_handle %p\n", call->nua_handle);
 	
 	/* caller information (also used for contact) */
 	rc = osmo_cc_get_ie_calling(msg, 0, &type, &plan, &present, &screen, callerid, sizeof(callerid));
@@ -517,7 +521,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		sprintf(from, "sip:%s@%s", user, peer);
 	else
 		sprintf(from, "sip:%s", peer);
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> From = %s\n", from);
+	LOGP(DSIP, LOGL_DEBUG, " -> From = %s\n", from);
 
 	/* contact information, equal to 'from', but with port number added, if not already exists */
 	strcpy(contact, from);
@@ -530,7 +534,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		strcat(contact, ":");
 		strcat(contact, p);
 	}
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> Contact = %s\n", contact);
+	LOGP(DSIP, LOGL_DEBUG, " -> Contact = %s\n", contact);
 
 	/* dialing information */
 	rc = osmo_cc_get_ie_called(msg, 0, &type, &plan, dialing, sizeof(dialing));
@@ -548,13 +552,13 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		sprintf(to, "sip:%s@%s", user, peer);
 	} else
 		sprintf(to, "sip:%s", peer);
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> To = %s\n", to);
+	LOGP(DSIP, LOGL_DEBUG, " -> To = %s\n", to);
 
 	/* asserted id */
 	if (call->sip_ep->asserted_id) {
 		sprintf(asserted_id, "sip:%s@%s", call->sip_ep->asserted_id, call->sip_ep->local_peer);
 		sprintf(asserted_msg, "P-Asserted-Identity: <%s>", asserted_id);
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> Asserted ID = %s\n", asserted_id);
+		LOGP(DSIP, LOGL_DEBUG, " -> Asserted ID = %s\n", asserted_id);
 	}
 
 	/* SDP */
@@ -564,7 +568,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		sdp = sdp_buffer;
 		if (call->sip_ep->public_ip[0]) {
 			sdp = sdp_replace_contact(sdp, call->sip_ep->public_ip);
-			PDEBUG(DSIP, DEBUG_DEBUG, " -> Modify Contact line(s) of SDP:\n");
+			LOGP(DSIP, LOGL_DEBUG, " -> Modify Contact line(s) of SDP:\n");
 		}
 		free(call->sdp_request);
 		call->sdp_request = strdup(sdp);
@@ -615,7 +619,7 @@ static const char *response_contact(call_t *call)
 		strcat(contact, ":");
 		strcat(contact, p);
 	}
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> Contact = %s\n", contact);
+	LOGP(DSIP, LOGL_DEBUG, " -> Contact = %s\n", contact);
 
 	return contact;
 }
@@ -627,17 +631,17 @@ static void send_progress_sdp(call_t *call, const char *sdp)
 	if (call->sdp_sent)
 		return;
 
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> Reply with 183 'Session Progress'\n");
+	LOGP(DSIP, LOGL_DEBUG, " -> Reply with 183 'Session Progress'\n");
 
 	if (call->sip_ep->public_ip[0]) {
 		sdp = sdp_replace_contact(sdp, call->sip_ep->public_ip);
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> Modify Contact line(s) of SDP:\n");
+		LOGP(DSIP, LOGL_DEBUG, " -> Modify Contact line(s) of SDP:\n");
 	}
 	free(call->sdp_response);
 	call->sdp_response = strdup(sdp);
 	osmo_cc_debug_sdp(sdp);
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_183_SESSION_PROGRESS, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_183_SESSION_PROGRESS, call->cc_callref);
 
 	contact = response_contact(call);
 
@@ -681,13 +685,13 @@ static void alert_req(call_t *call, osmo_cc_msg_t *msg)
 		send_progress_sdp(call, sdp);
 
 	if (call->sdp_sent && call->sip_ep->send_no_ringing_after_progress) {
-		PDEBUG(DSIP, DEBUG_DEBUG, "Sending no 180 'Ringing' after 183 'Session Progress' with SDP.\n");
+		LOGP(DSIP, LOGL_DEBUG, "Sending no 180 'Ringing' after 183 'Session Progress' with SDP.\n");
 		return;
 	}
 
 	contact = response_contact(call);
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_180_RINGING, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_180_RINGING, call->cc_callref);
 
 	nua_respond(call->nua_handle, SIP_180_RINGING,
 		TAG_IF(contact[0], SIPTAG_CONTACT_STR(contact)),
@@ -703,7 +707,7 @@ static void setup_rsp(call_t *call, osmo_cc_msg_t *msg)
 
 	rc = osmo_cc_get_ie_sdp(msg, 0, sdp_buffer, sizeof(sdp_buffer));
 	if (rc < 0) {
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> No SDP, so we re-use the one we received earlier.\n");
+		LOGP(DSIP, LOGL_DEBUG, " -> No SDP, so we re-use the one we received earlier.\n");
 		sdp = call->sdp_response;
 	} else
 		sdp = sdp_buffer;
@@ -711,7 +715,7 @@ static void setup_rsp(call_t *call, osmo_cc_msg_t *msg)
 	if (sdp) {
 		if (call->sip_ep->public_ip[0]) {
 			sdp = sdp_replace_contact(sdp, call->sip_ep->public_ip);
-			PDEBUG(DSIP, DEBUG_DEBUG, " -> Modify Contact line(s) of SDP:\n");
+			LOGP(DSIP, LOGL_DEBUG, " -> Modify Contact line(s) of SDP:\n");
 		}
 		/* Prevent use-after-free bug, by cloning sdp before freeing sdp_response. */
 		sdp = strdup(sdp);
@@ -719,11 +723,11 @@ static void setup_rsp(call_t *call, osmo_cc_msg_t *msg)
 		call->sdp_response = (char*)sdp;
 		osmo_cc_debug_sdp(sdp);
 	} else
-		PDEBUG(DSIP, DEBUG_INFO, "There was no SDP received during PROC/ALERT/PROGRESS/SETUP-RSP from Osmo-CC. The call will fail due to missing SDP. (callref %d)\n", call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "There was no SDP received during PROC/ALERT/PROGRESS/SETUP-RSP from Osmo-CC. The call will fail due to missing SDP. (callref %d)\n", call->cc_callref);
 
 	contact = response_contact(call);
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 
 	nua_respond(call->nua_handle, SIP_200_OK,
 		NUTAG_MEDIA_ENABLE(0),
@@ -763,9 +767,9 @@ static void info_req(call_t *call, osmo_cc_msg_t *msg)
 		/* prepare DTMF info payload */
 		sprintf(dtmf_str, "Signal=%c\r\nDuration=%d\r\n", digits[0], duration_ms);
 
-		PDEBUG(DSIP, DEBUG_INFO, "Sending INFO (callref %d)\n", call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Sending INFO (callref %d)\n", call->cc_callref);
 
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> DTMF digit %c\n", digits[0]);
+		LOGP(DSIP, LOGL_DEBUG, " -> DTMF digit %c\n", digits[0]);
 
 		/* start invite to handle DTMF */
 		nua_info(call->nua_handle,
@@ -778,7 +782,7 @@ static void info_req(call_t *call, osmo_cc_msg_t *msg)
 
 static void notify_req(void)
 {
-	PDEBUG(DSIP, DEBUG_NOTICE, "CC-NOTIFY-REQUEST not supported!\n");
+	LOGP(DSIP, LOGL_NOTICE, "CC-NOTIFY-REQUEST not supported!\n");
 }
 
 static void rej_req(call_t *call, osmo_cc_msg_t *msg)
@@ -849,13 +853,13 @@ void cc_message(osmo_cc_endpoint_t *ep, uint32_t callref, osmo_cc_msg_t *msg)
 	/* process SETUP */
 	if (!call) {
 		if (msg->type != OSMO_CC_MSG_SETUP_REQ) {
-			PDEBUG(DSIP, DEBUG_ERROR, "received message without call instance, please fix!\n");
+			LOGP(DSIP, LOGL_ERROR, "received message without call instance, please fix!\n");
 			return;
 		}
 		/* creating call instance, transparent until setup with hdlc */
 		call = call_create(sip_ep);
 		if (!call) {
-			PDEBUG(DSIP, DEBUG_ERROR, "Cannot create calll instance.\n");
+			LOGP(DSIP, LOGL_ERROR, "Cannot create calll instance.\n");
 			abort();
 		}
 		/* link with cc */
@@ -925,7 +929,7 @@ void cc_message(osmo_cc_endpoint_t *ep, uint32_t callref, osmo_cc_msg_t *msg)
 		break;
 
 	default:
-		PDEBUG(DSIP, DEBUG_ERROR, "received an unsupported CC message: %d\n", msg->type);
+		LOGP(DSIP, LOGL_ERROR, "received an unsupported CC message: %d\n", msg->type);
 	}
 
 	osmo_cc_free_msg(msg);
@@ -940,7 +944,7 @@ void block_address(const char *block_failure, const char *src_addr, const char *
 	char command[256];
 
 	sprintf(command, block_failure, src_addr);
-	PDEBUG(DSIP, DEBUG_NOTICE, "Blocking due to %s: \"%s\"\n", why, command);
+	LOGP(DSIP, LOGL_NOTICE, "Blocking due to %s: \"%s\"\n", why, command);
 
 	system(command);
 }
@@ -958,17 +962,17 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	const char *auth_text = NULL;
 	char auth_str[256] = "";
 
-	PDEBUG(DSIP, DEBUG_INFO, "Received REGISTER (registration)\n");
+	LOGP(DSIP, LOGL_INFO, "Received REGISTER (registration)\n");
 
 	getnameinfo(addrinfo->ai_addr, (socklen_t)addrinfo->ai_addrlen, src_addr, sizeof(src_addr), NULL, 0, NI_NUMERICHOST);
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> from source address: %s\n", src_addr);
+	LOGP(DSIP, LOGL_DEBUG, " -> from source address: %s\n", src_addr);
 
 	if (!sip->sip_contact || !sip->sip_contact->m_url || !sip->sip_contact->m_url->url_host) {
-		PDEBUG(DSIP, DEBUG_NOTICE, "Not found, because we don't have a contact line");
-		PDEBUG(DSIP, DEBUG_INFO, "Sending REGISTER response: %d %s (registration)\n", SIP_404_NOT_FOUND);
+		LOGP(DSIP, LOGL_NOTICE, "Not found, because we don't have a contact line");
+		LOGP(DSIP, LOGL_INFO, "Sending REGISTER response: %d %s (registration)\n", SIP_404_NOT_FOUND);
 		nua_respond(nh, SIP_403_FORBIDDEN, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
 		nua_destroy_event(saved);
-		PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p (register)\n", nh);
+		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", nh);
 		nua_handle_destroy(nh);
 		return;
 	}
@@ -984,7 +988,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 			sprintf(contact_peer, "[%s]:%d", src_addr, ntohs(((struct sockaddr_in6 *) addrinfo->ai_addr)->sin6_port));
 			break;
 		}
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> contact %s@%s (given by source address)\n", contact_user, contact_peer);
+		LOGP(DSIP, LOGL_DEBUG, " -> contact %s@%s (given by source address)\n", contact_user, contact_peer);
 	} else {
 		if (sip->sip_contact->m_url->url_host) {
 			// FIXME: unstable/might not work with IPv6
@@ -994,32 +998,32 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 				strcat(contact_peer, sip->sip_contact->m_url->url_port);
 			}
 		}
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> contact %s@%s (given by remote)\n", contact_user, contact_peer);
+		LOGP(DSIP, LOGL_DEBUG, " -> contact %s@%s (given by remote)\n", contact_user, contact_peer);
 	}
 
 	if (sip->sip_user_agent && sip->sip_user_agent->g_string) {
 		strncpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
 		user_agent[sizeof(user_agent) - 1] = '\0';
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> User Agent \"%s\"\n", user_agent);
+		LOGP(DSIP, LOGL_DEBUG, " -> User Agent \"%s\"\n", user_agent);
 	}
 
 	if (sip_ep->remote_user_agent && !!strcmp(user_agent, sip_ep->remote_user_agent)) {
 		if (sip_ep->block_failure)
 			block_address(sip_ep->block_failure, src_addr, "invalid remote user agent");
-		PDEBUG(DSIP, DEBUG_INFO, "Sending REGISTER response: %d %s (registration) because user agnet does not match\n", SIP_403_FORBIDDEN);
+		LOGP(DSIP, LOGL_INFO, "Sending REGISTER response: %d %s (registration) because user agnet does not match\n", SIP_403_FORBIDDEN);
 		nua_respond(nh, SIP_403_FORBIDDEN, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
 		nua_destroy_event(saved);
-		PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p (register)\n", nh);
+		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", nh);
 		nua_handle_destroy(nh);
 		return;
 	}
 
 	if (!sip_ep->local_register) {
-		PDEBUG(DSIP, DEBUG_DEBUG, "forbidden, because we don't accept registration");
-		PDEBUG(DSIP, DEBUG_INFO, "Sending REGISTER response: %d %s (registration)\n", SIP_403_FORBIDDEN);
+		LOGP(DSIP, LOGL_DEBUG, "forbidden, because we don't accept registration");
+		LOGP(DSIP, LOGL_INFO, "Sending REGISTER response: %d %s (registration)\n", SIP_403_FORBIDDEN);
 		nua_respond(nh, SIP_403_FORBIDDEN, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
 		nua_destroy_event(saved);
-		PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p (register)\n", nh);
+		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", nh);
 		nua_handle_destroy(nh);
 		return;
 	}
@@ -1036,9 +1040,9 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 		status = 200;
 		auth_text = "Authentication not required";
 	}
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> Authentication: %d %s\n", status, auth_text);
+	LOGP(DSIP, LOGL_DEBUG, " -> Authentication: %d %s\n", status, auth_text);
 	if (sip->sip_expires)
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> Expires: %d\n", (int)sip->sip_expires->ex_delta);
+		LOGP(DSIP, LOGL_DEBUG, " -> Expires: %d\n", (int)sip->sip_expires->ex_delta);
 
 	if (status == 200) {
 		strcpy(sip_ep->remote_contact_user, contact_user);
@@ -1047,22 +1051,22 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 		sip_ep->remote_peer = sip_ep->remote_contact_peer;
 		sip_ep->register_nonce[0] = '\0';
 		if (sip->sip_expires && sip->sip_expires->ex_delta == 0) {
-			PDEBUG(DSIP, DEBUG_INFO, "This in an unregister session.\n");
-			timer_stop(&sip_ep->register_expire_timer);
+			LOGP(DSIP, LOGL_INFO, "This in an unregister session.\n");
+			osmo_timer_del(&sip_ep->register_expire_timer);
 			sip_ep->remote_peer = NULL;
 		}
 		if (sip->sip_expires && sip->sip_expires->ex_delta > 0) {
-			PDEBUG(DSIP, DEBUG_DEBUG, "Starting expire timer with extra 10 seconds: %d seconds\n", (int)sip->sip_expires->ex_delta + 10);
-			timer_start(&sip_ep->register_expire_timer, sip->sip_expires->ex_delta + 10);
+			LOGP(DSIP, LOGL_DEBUG, "Starting expire timer with extra 10 seconds: %d seconds\n", (int)sip->sip_expires->ex_delta + 10);
+			osmo_timer_schedule(&sip_ep->register_expire_timer, sip->sip_expires->ex_delta + 10,0);
 		}
 	}
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending REGISTER response: %d %s (registration)\n", status, auth_text);
+	LOGP(DSIP, LOGL_INFO, "Sending REGISTER response: %d %s (registration)\n", status, auth_text);
 
 	nua_respond(nh, status, auth_text, SIPTAG_CONTACT(sip->sip_contact), NUTAG_WITH_THIS_MSG(data->e_msg), TAG_IF(auth_str[0], SIPTAG_WWW_AUTHENTICATE_STR(auth_str)), TAG_END());
 	nua_destroy_event(saved);
-//	PDEBUG(DSIP, DEBUG_DEBUG, "nua_handle %p (register)\n", nh);
-	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p (register)\n", nh);
+//	LOGP(DSIP, LOGL_DEBUG, "nua_handle %p (register)\n", nh);
+	LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", nh);
 	nua_handle_destroy(nh);
 
 	if (sip_ep->block_failure && status == 403)
@@ -1073,7 +1077,7 @@ static void ep_r_register(sip_endpoint_t *sip_ep, int status, char const *phrase
 {
 	int rc;
 
-	PDEBUG(DSIP, DEBUG_INFO, "Received REGISTER response: %d %s (registration)\n", status, phrase);
+	LOGP(DSIP, LOGL_INFO, "Received REGISTER response: %d %s (registration)\n", status, phrase);
 
 	switch (status) {
 	case 200:
@@ -1081,21 +1085,21 @@ static void ep_r_register(sip_endpoint_t *sip_ep, int status, char const *phrase
 		/* if not registered, become registered and start register interval timer */
 		if (sip_ep->register_state != REGISTER_STATE_REGISTERED) {
 			if (sip_ep->register_interval)
-				timer_start(&sip_ep->register_retry_timer, sip_ep->register_interval);
+				osmo_timer_schedule(&sip_ep->register_retry_timer, sip_ep->register_interval,0);
 			sip_ep->register_state = REGISTER_STATE_REGISTERED;
 		}
 #if 0
 //register options does not work
 		/* start option timer */
 		if (sip_ep->options_interval) {
-			PDEBUG(DSIP, DEBUG_DEBUG, "Register ok, scheduling option timer with %d seconds\n", sip_ep->options_interval);
-			timer_start(&sip_ep->register_option_timer, sip_ep->options_interval);
+			LOGP(DSIP, LOGL_DEBUG, "Register ok, scheduling option timer with %d seconds\n", sip_ep->options_interval);
+			osmo_timer_schedule(&sip_ep->register_option_timer, sip_ep->options_interval,0);
 		}
 #endif
 		break;
 	case 401:
 	case 407:
-		PDEBUG(DSIP, DEBUG_DEBUG, "Register challenge received\n");
+		LOGP(DSIP, LOGL_DEBUG, "Register challenge received\n");
 		rc = authenticate(sip_ep, nh, sip);
 		if (rc < 0)
 			goto status_400;
@@ -1106,55 +1110,55 @@ static void ep_r_register(sip_endpoint_t *sip_ep, int status, char const *phrase
 		if (status < 400)
 			break;
 		status_400:
-		PDEBUG(DSIP, DEBUG_DEBUG, "Register failed, starting register timer\n");
+		LOGP(DSIP, LOGL_DEBUG, "Register failed, starting register timer\n");
 		sip_ep->register_state = REGISTER_STATE_FAILED;
-		PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p (register)\n", nh);
+		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", nh);
 		nua_handle_destroy(nh);
 		sip_ep->register_handle = NULL;
 		/* stop option timer */
-		timer_stop(&sip_ep->register_option_timer);
+		osmo_timer_del(&sip_ep->register_option_timer);
 		/* if failed, start register interval timer with REGISTER_RETRY_TIMER */
-		timer_start(&sip_ep->register_retry_timer, REGISTER_RETRY_TIMER);
+		osmo_timer_schedule(&sip_ep->register_retry_timer, REGISTER_RETRY_TIMER,0);
 	}
 }
 
 static void ep_i_options(nua_t *nua, nua_handle_t *nh)
 {
-	PDEBUG(DSIP, DEBUG_INFO, "Received OPTIONS (registration)\n");
+	LOGP(DSIP, LOGL_INFO, "Received OPTIONS (registration)\n");
 
 	nua_saved_event_t saved[1];
 	nua_save_event(nua, saved);
 	nua_event_data_t const *data = nua_event_data(saved);
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending OPTIONS response: %d %s (registration)\n", SIP_200_OK);
+	LOGP(DSIP, LOGL_INFO, "Sending OPTIONS response: %d %s (registration)\n", SIP_200_OK);
 
 	nua_respond(nh, SIP_200_OK, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
 	nua_destroy_event(saved);
-	PDEBUG(DSIP, DEBUG_DEBUG, "nua_handle %p (register)\n", nh);
+	LOGP(DSIP, LOGL_DEBUG, "nua_handle %p (register)\n", nh);
 
 	// NOTE: nh will be destroyed by caller of this function
 }
 
 static void ep_r_options(sip_endpoint_t __attribute__((unused)) *sip_ep, int status, char const *phrase, nua_handle_t __attribute__((unused)) *nh)
 {
-	PDEBUG(DSIP, DEBUG_INFO, "Received OPTIONS response: %d %s (registration)\n", status, phrase);
+	LOGP(DSIP, LOGL_INFO, "Received OPTIONS response: %d %s (registration)\n", status, phrase);
 
 #if 0
 //register options does not work
 	if (status >= 200 && status <= 299) {
-		PDEBUG(DSIP, DEBUG_DEBUG, "options ok, scheduling option timer with %d seconds\n", sip_ep->options_interval);
+		LOGP(DSIP, LOGL_DEBUG, "options ok, scheduling option timer with %d seconds\n", sip_ep->options_interval);
 		/* restart option timer */
-		timer_start(&sip_ep->register_option_timer, sip_ep->options_interval);
+		osmo_timer_schedule(&sip_ep->register_option_timer, sip_ep->options_interval,0);
 		return;
 	}
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "Register options failed, starting register timer\n");
+	LOGP(DSIP, LOGL_DEBUG, "Register options failed, starting register timer\n");
 	sip_ep->register_state = REGISTER_STATE_FAILED;
-	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p (register)\n", nh);
+	LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", nh);
 	nua_handle_destroy(nh);
 	sip_ep->register_handle = NULL;
 	/* if failed, start register interval timer with REGISTER_RETRY_TIMER */
-	timer_start(&sip_ep->register_retry_timer, REGISTER_RETRY_TIMER);
+	osmo_timer_schedule(&sip_ep->register_retry_timer, REGISTER_RETRY_TIMER,0);
 #endif
 }
 
@@ -1187,15 +1191,15 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	}
 
 	if (call->state != SIP_STATE_IDLE)
-		PDEBUG(DSIP, DEBUG_INFO, "Received RE-INVITE (callref %d)\n", call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Received RE-INVITE (callref %d)\n", call->cc_callref);
 	else
-		PDEBUG(DSIP, DEBUG_INFO, "Received INVITE (callref %d)\n", call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Received INVITE (callref %d)\n", call->cc_callref);
 
 	getnameinfo(addrinfo->ai_addr, (socklen_t)addrinfo->ai_addrlen, src_addr, sizeof(src_addr), NULL, 0, NI_NUMERICHOST);
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> from source address: %s\n", src_addr);
+	LOGP(DSIP, LOGL_DEBUG, " -> from source address: %s\n", src_addr);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> From = %s '%s'\n", from, from_name);
-	PDEBUG(DSIP, DEBUG_DEBUG, " -> To = %s '%s'\n", to, to_name);
+	LOGP(DSIP, LOGL_DEBUG, " -> From = %s '%s'\n", from, from_name);
+	LOGP(DSIP, LOGL_DEBUG, " -> To = %s '%s'\n", to, to_name);
 
 	if (call->sip_ep->authenticate_local && call->sip_ep->auth_realm[0] && call->state == SIP_STATE_IDLE) {
 		/* only authenticate remote, if we don't have a re-invite */
@@ -1214,13 +1218,13 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	if (sip->sip_user_agent && sip->sip_user_agent->g_string) {
 		strncpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
 		user_agent[sizeof(user_agent) - 1] = '\0';
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> User Agent \"%s\"\n", user_agent);
+		LOGP(DSIP, LOGL_DEBUG, " -> User Agent \"%s\"\n", user_agent);
 	}
 
 	if (call->sip_ep->remote_user_agent && !!strcmp(user_agent, call->sip_ep->remote_user_agent)) {
 		if (call->sip_ep->block_failure)
 			block_address(call->sip_ep->block_failure, src_addr, "invalid remote user agent");
-		PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d) because user agent does not match\n", SIP_403_FORBIDDEN, call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d) because user agent does not match\n", SIP_403_FORBIDDEN, call->cc_callref);
 		nua_respond(nh, SIP_403_FORBIDDEN, SIPTAG_CONTACT(sip->sip_contact), TAG_END());
 		nua_handle_destroy(nh);
 		call_destroy(call);
@@ -1231,7 +1235,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		if (call->sip_ep->block_failure && status == 403)
 
 			block_address(call->sip_ep->block_failure, src_addr, "failed authentication");
-		PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", status, auth_text, call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", status, auth_text, call->cc_callref);
 		nua_respond(nh, status, auth_text, SIPTAG_CONTACT(sip->sip_contact), TAG_IF(auth_str[0], SIPTAG_PROXY_AUTHENTICATE_STR(auth_str)), TAG_END());
 		nua_handle_destroy(nh);
 		call_destroy(call);
@@ -1246,7 +1250,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		call->sdp_request[sip->sip_payload->pl_len] = '\0';
 		rtp_peer_nat(call->sip_ep, &call->sdp_request);
 	} else {
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> No SDP in message\n");
+		LOGP(DSIP, LOGL_DEBUG, " -> No SDP in message\n");
 		new_state(call, SIP_STATE_IN_INVITE);
 		release_and_destroy(call, 0, 400, 0, SIP_400_BAD_REQUEST);
 		return;
@@ -1255,7 +1259,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	/* handle re-invite */
 	if (call->state != SIP_STATE_IDLE) {
 		char *sdp = call->sdp_response;
-		PDEBUG(DSIP, DEBUG_INFO, "Sending RE-INVITE response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Sending RE-INVITE response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 		nua_respond(call->nua_handle, SIP_200_OK,
 			NUTAG_MEDIA_ENABLE(0),
 			TAG_IF(sdp, SIPTAG_CONTENT_TYPE_STR("application/sdp")),
@@ -1266,7 +1270,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 
 
 	/* apply handle */
-	PDEBUG(DSIP, DEBUG_DEBUG, "new nua_handle %p\n", nh);
+	LOGP(DSIP, LOGL_DEBUG, "new nua_handle %p\n", nh);
 	call->nua_handle = nh;
 
 	/* create osmo-cc message */
@@ -1303,14 +1307,14 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 
 #ifdef NUTAG_AUTO100
 	/* send trying (proceeding) */
-	PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_100_TRYING, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_100_TRYING, call->cc_callref);
 	nua_respond(nh, SIP_100_TRYING, TAG_END());
 #endif
 
 	/* create endpoint */
 	osmo_cc_call_t *cc_call = osmo_cc_call_new(&call->sip_ep->cc_ep);
 	call->cc_callref = cc_call->callref;
-	PDEBUG(DSIP, DEBUG_INFO, "New callref created. (callref %d)\n", call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "New callref created. (callref %d)\n", call->cc_callref);
 
 	new_state(call, SIP_STATE_IN_INVITE);
 
@@ -1319,8 +1323,8 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 
 	/* start option timer */
 	if (call->sip_ep->options_interval) {
-		PDEBUG(DSIP, DEBUG_DEBUG, "Invite received, scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
-		timer_start(&call->invite_option_timer, call->sip_ep->options_interval);
+		LOGP(DSIP, LOGL_DEBUG, "Invite received, scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
+		osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->options_interval,0);
 	}
 }
 
@@ -1330,12 +1334,12 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 	int rc;
 
 	if (call->state == SIP_STATE_CONNECT)
-		PDEBUG(DSIP, DEBUG_INFO, "Received RE-INVITE response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Received RE-INVITE response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 	else
-		PDEBUG(DSIP, DEBUG_INFO, "Received INVITE response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Received INVITE response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
 	if (status == 401 || status == 407) {
-		PDEBUG(DSIP, DEBUG_DEBUG, "Invite challenge received\n");
+		LOGP(DSIP, LOGL_DEBUG, "Invite challenge received\n");
 		rc = authenticate(call->sip_ep, nh, sip);
 		if (rc < 0) {
 			release_and_destroy(call, 0, status, 0, 0, "");
@@ -1353,7 +1357,7 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 			rtp_peer_nat(call->sip_ep, &call->sdp_response);
 			osmo_cc_debug_sdp(call->sdp_response);
 		} else if (!call->sdp_response && status >= 200 && status <= 299) {
-			PDEBUG(DSIP, DEBUG_DEBUG, " -> No SDP in message\n");
+			LOGP(DSIP, LOGL_DEBUG, " -> No SDP in message\n");
 			release_and_destroy(call, 0, 400, 0, SIP_400_BAD_REQUEST);
 			return;
 		}
@@ -1399,8 +1403,8 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 
 		/* start option timer */
 		if (call->sip_ep->options_interval) {
-			PDEBUG(DSIP, DEBUG_DEBUG, "Invite response, scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
-			timer_start(&call->invite_option_timer, call->sip_ep->options_interval);
+			LOGP(DSIP, LOGL_DEBUG, "Invite response, scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
+			osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->options_interval,0);
 		}
 
 		/* create osmo-cc message */
@@ -1421,7 +1425,7 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 			goto status_200;
 		if (status < 100 || status > 199)
 			break;
-		PDEBUG(DSIP, DEBUG_DEBUG, "skipping 1xx message\n");
+		LOGP(DSIP, LOGL_DEBUG, "skipping 1xx message\n");
 
 		return;
 	}
@@ -1431,9 +1435,9 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 
 static void call_i_options(call_t *call, nua_handle_t *nh)
 {
-	PDEBUG(DSIP, DEBUG_INFO, "Received OPTIONS (callref %d)\n", call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Received OPTIONS (callref %d)\n", call->cc_callref);
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending OPTIONS response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending OPTIONS response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 
 	nua_respond(nh, SIP_200_OK, TAG_END());
 }
@@ -1442,16 +1446,16 @@ static void call_r_options(call_t *call, int status, char const *phrase)
 {
 	osmo_cc_msg_t *msg;
 
-	PDEBUG(DSIP, DEBUG_INFO, "Received OPTIONS response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Received OPTIONS response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
 	if (status >= 200 && status <= 499) {
-		PDEBUG(DSIP, DEBUG_DEBUG, "scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
+		LOGP(DSIP, LOGL_DEBUG, "scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
 		/* restart option timer */
-		timer_start(&call->invite_option_timer, call->sip_ep->options_interval);
+		osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->options_interval,0);
 		return;
 	}
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "options failed, release call\n");
+	LOGP(DSIP, LOGL_DEBUG, "options failed, release call\n");
 
 	/* create osmo-cc message */
 	msg = osmo_cc_new_msg(OSMO_CC_MSG_REL_IND);
@@ -1462,7 +1466,7 @@ static void call_r_options(call_t *call, int status, char const *phrase)
 	/* send message to osmo-cc */
 	osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", call->nua_handle);
+	LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", call->nua_handle);
 	nua_handle_destroy(call->nua_handle);
 	call->nua_handle = NULL;
 	call_destroy(call);
@@ -1488,7 +1492,7 @@ static void call_i_info(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const 
 	nua_save_event(nua, saved);
 	nua_event_data_t const *data = nua_event_data(saved);
 
-	PDEBUG(DSIP, DEBUG_INFO, "Received INFO (callref %d)\n", call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Received INFO (callref %d)\n", call->cc_callref);
 
 	// code stolen from freeswitch....
 
@@ -1520,7 +1524,7 @@ static void call_i_info(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const 
 		}
 	}
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending INFO response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending INFO response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 
 	nua_respond(nh, SIP_200_OK, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
 	nua_destroy_event(saved);
@@ -1528,7 +1532,7 @@ static void call_i_info(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const 
 	if (digit) {
 		char digits[2] = { digit, '\0' };
 
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> DTMF digit: %c\n", digit);
+		LOGP(DSIP, LOGL_DEBUG, " -> DTMF digit: %c\n", digit);
 
 		/* create osmo-cc message */
 		msg = osmo_cc_new_msg(OSMO_CC_MSG_INFO_IND);
@@ -1548,22 +1552,22 @@ static void call_i_bye(call_t *call, nua_handle_t *nh, sip_t const *sip)
 	uint16_t sip_cause = 0;
 	osmo_cc_msg_t *msg;
 
-	PDEBUG(DSIP, DEBUG_INFO, "Received BYE (callref %d)\n", call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Received BYE (callref %d)\n", call->cc_callref);
 
 	for (reason = sip->sip_reason; reason; reason = reason->re_next) {
 		if (!reason->re_protocol)
 			continue;
 		if (!isdn_cause && !strcasecmp(sip->sip_reason->re_protocol, "Q.850") && sip->sip_reason->re_cause) {
 			isdn_cause = atoi(sip->sip_reason->re_cause);
-			PDEBUG(DSIP, DEBUG_INFO, " -> ISDN cause: %d\n", isdn_cause);
+			LOGP(DSIP, LOGL_INFO, " -> ISDN cause: %d\n", isdn_cause);
 		}
 		if (!sip_cause && !strcasecmp(sip->sip_reason->re_protocol, "SIP") && sip->sip_reason->re_cause) {
 			sip_cause = atoi(sip->sip_reason->re_cause);
-			PDEBUG(DSIP, DEBUG_INFO, " -> SIP cause: %d\n", sip_cause);
+			LOGP(DSIP, LOGL_INFO, " -> SIP cause: %d\n", sip_cause);
 		}
 	}
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending BYE response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending BYE response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 
 	nua_respond(nh, SIP_200_OK, TAG_END());
 
@@ -1576,7 +1580,7 @@ static void call_i_bye(call_t *call, nua_handle_t *nh, sip_t const *sip)
 	/* send message to osmo-cc */
 	osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", nh);
+	LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", nh);
 	nua_handle_destroy(nh);
 	call->nua_handle = NULL;
 	call_destroy(call);
@@ -1584,7 +1588,7 @@ static void call_i_bye(call_t *call, nua_handle_t *nh, sip_t const *sip)
 
 static void call_r_bye(call_t *call, int status, char const *phrase)
 {
-	PDEBUG(DSIP, DEBUG_INFO, "Received BYE response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Received BYE response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
 	release_and_destroy(call, 0, status, 0, 0, "");
 }
@@ -1593,9 +1597,9 @@ static void call_i_cancel(call_t *call, nua_handle_t *nh)
 {
 	osmo_cc_msg_t *msg;
 
-	PDEBUG(DSIP, DEBUG_INFO, "Received CANCEL (callref %d)\n", call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Received CANCEL (callref %d)\n", call->cc_callref);
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending CANCEL response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending CANCEL response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 
 	nua_respond(nh, SIP_200_OK, TAG_END());
 
@@ -1605,7 +1609,7 @@ static void call_i_cancel(call_t *call, nua_handle_t *nh)
 	/* send message to osmo-cc */
 	osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", nh);
+	LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", nh);
 	nua_handle_destroy(nh);
 	call->nua_handle = NULL;
 	call_destroy(call);
@@ -1613,14 +1617,14 @@ static void call_i_cancel(call_t *call, nua_handle_t *nh)
 
 static void call_r_cancel(call_t *call, int status, char const *phrase)
 {
-	PDEBUG(DSIP, DEBUG_INFO, "Received CANCEL response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Received CANCEL response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
 	release_and_destroy(call, 0, status, 0, 0, "");
 }
 
 static void call_i_state(call_t *call, int status, char const *phrase)
 {
-	PDEBUG(DSIP, DEBUG_DEBUG, "State change received: %d %s (callref %d)\n", status, phrase, call->cc_callref);
+	LOGP(DSIP, LOGL_DEBUG, "State change received: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 }
 
 /* messages from SIP stack */
@@ -1629,7 +1633,7 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 	sip_endpoint_t *sip_ep = (sip_endpoint_t *)magic;
 	call_t *call;
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "Event %d from SIP stack received (handle=%p)\n", event, nh);
+	LOGP(DSIP, LOGL_DEBUG, "Event %d from SIP stack received (handle=%p)\n", event, nh);
 
 	switch (event) {
 	case nua_r_shutdown:
@@ -1667,7 +1671,7 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		if (!call) {
 			ep_i_options(nua, nh);
 			if (sip_ep->register_handle != nh) {
-				PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", nh);
+				LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", nh);
 				nua_handle_destroy(nh);
 			}
 			return;
@@ -1681,21 +1685,21 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		break;
 	case nua_i_invite:
 		if (!call) {
-			PDEBUG(DSIP, DEBUG_DEBUG, "New call instance\n");
+			LOGP(DSIP, LOGL_DEBUG, "New call instance\n");
 
 			/* create call instance */
 			call = call_create(sip_ep);
 			if (!call) {
-				PDEBUG(DSIP, DEBUG_ERROR, "Cannot create call instance.\n");
+				LOGP(DSIP, LOGL_ERROR, "Cannot create call instance.\n");
 				abort();
 			}
 		}
 		break;
 	case nua_i_outbound:
-		PDEBUG(DSIP, DEBUG_DEBUG, "Outbound status\n");
+		LOGP(DSIP, LOGL_DEBUG, "Outbound status\n");
 		break;
 	case nua_i_notify:
-		PDEBUG(DSIP, DEBUG_NOTICE, "Notify not supported.\n");
+		LOGP(DSIP, LOGL_NOTICE, "Notify not supported.\n");
 		return;
 
 	default:
@@ -1705,10 +1709,10 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 	if (!call) {
 		/* terminate call, if it does not exist */
 		if (nh != sip_ep->register_handle) {
-			PDEBUG(DSIP, DEBUG_ERROR, "no SIP Port found for handle %p\n", nh);
-			PDEBUG(DSIP, DEBUG_INFO, "Sending INVITE response: %d %s\n", SIP_500_INTERNAL_SERVER_ERROR);
+			LOGP(DSIP, LOGL_ERROR, "no SIP Port found for handle %p\n", nh);
+			LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s\n", SIP_500_INTERNAL_SERVER_ERROR);
 			nua_respond(nh, SIP_500_INTERNAL_SERVER_ERROR, TAG_END());
-			PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", nh);
+			LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", nh);
 			nua_handle_destroy(nh);
 		}
 		return;
@@ -1716,10 +1720,10 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 
 	switch (event) {
 	case nua_r_set_params:
-		PDEBUG(DSIP, DEBUG_DEBUG, "setparam response\n");
+		LOGP(DSIP, LOGL_DEBUG, "setparam response\n");
 		break;
 	case nua_i_error:
-		PDEBUG(DSIP, DEBUG_DEBUG, "error received\n");
+		LOGP(DSIP, LOGL_DEBUG, "error received\n");
 		break;
 	case nua_i_invite:
 		call_i_invite(call, nua, nh, sip);
@@ -1728,10 +1732,10 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		call_r_invite(call, status, phrase, nh, sip);
 		break;
 	case nua_i_ack:
-		PDEBUG(DSIP, DEBUG_DEBUG, "ack received\n");
+		LOGP(DSIP, LOGL_DEBUG, "ack received\n");
 		break;
 	case nua_i_active:
-		PDEBUG(DSIP, DEBUG_DEBUG, "active received\n");
+		LOGP(DSIP, LOGL_DEBUG, "active received\n");
 		break;
 	case nua_i_options:
 		call_i_options(call, nh);
@@ -1758,16 +1762,16 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		call_i_state(call, status, phrase);
 		break;
 	case nua_i_terminated:
-		PDEBUG(DSIP, DEBUG_DEBUG, "terminated received\n");
+		LOGP(DSIP, LOGL_DEBUG, "terminated received\n");
 		break;
 	case nua_i_prack:
-		PDEBUG(DSIP, DEBUG_DEBUG, "prack indication received\n");
+		LOGP(DSIP, LOGL_DEBUG, "prack indication received\n");
 		break;
 	case nua_r_prack:
-		PDEBUG(DSIP, DEBUG_DEBUG, "prack response received\n");
+		LOGP(DSIP, LOGL_DEBUG, "prack response received\n");
 		break;
 	default:
-		PDEBUG(DSIP, DEBUG_DEBUG, "Event %d not handled\n", event);
+		LOGP(DSIP, LOGL_DEBUG, "Event %d not handled\n", event);
 	}
 }
 
@@ -1778,7 +1782,7 @@ static void stun_bind_cb(stun_discovery_magic_t *magic, stun_handle_t __attribut
 	socklen_t addrlen;
 	char public_ip[sizeof(sip_ep->public_ip)];
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "Event %d from STUN stack received\n", event);
+	LOGP(DSIP, LOGL_DEBUG, "Event %d from STUN stack received\n", event);
 
 	switch (event) {
 	case stun_discovery_done:
@@ -1789,9 +1793,9 @@ static void stun_bind_cb(stun_discovery_magic_t *magic, stun_handle_t __attribut
 		su_inet_ntop(sa.su_family, SU_ADDR(&sa), public_ip, sizeof(sip_ep->public_ip));
 		sip_ep->stun_state = STUN_STATE_RESOLVED;
 		/* start timer for next stun request with sip_ep->stun_interval */
-		timer_start(&sip_ep->stun_retry_timer, sip_ep->stun_interval);
-		PDEBUG(DSIP, DEBUG_INFO, "STUN resolved!\n");
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> Public IP = %s\n", public_ip);
+		osmo_timer_schedule(&sip_ep->stun_retry_timer, sip_ep->stun_interval,0);
+		LOGP(DSIP, LOGL_INFO, "STUN resolved!\n");
+		LOGP(DSIP, LOGL_DEBUG, " -> Public IP = %s\n", public_ip);
 		/* only if IP changed and only if we do register */
 		if (!!strcmp(sip_ep->public_ip, public_ip)) {
 			strcpy(sip_ep->public_ip, public_ip);
@@ -1801,69 +1805,69 @@ static void stun_bind_cb(stun_discovery_magic_t *magic, stun_handle_t __attribut
 		break;
 	default:
 failed:
-		PDEBUG(DSIP, DEBUG_INFO, "STUN Resolving failed!\n");
+		LOGP(DSIP, LOGL_INFO, "STUN Resolving failed!\n");
 		sip_ep->stun_state = STUN_STATE_FAILED;
 		/* start timer for next stun request (after failing) with STUN_RETRY_TIMER */
-		timer_start(&sip_ep->stun_retry_timer, STUN_RETRY_TIMER);
+		osmo_timer_schedule(&sip_ep->stun_retry_timer, STUN_RETRY_TIMER,0);
 	}
 }
 
-static void invite_option_timeout(struct timer *timer)
+static void invite_option_timeout(void *data)
 {
-	call_t *call = timer->priv;
+	call_t *call = data;
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "invite options timer fired\n");
+	LOGP(DSIP, LOGL_DEBUG, "invite options timer fired\n");
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending OPTIONS (callref %d)\n", call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending OPTIONS (callref %d)\n", call->cc_callref);
 
 	nua_options(call->nua_handle,
 		TAG_END());
 }
 
-static void stun_retry_timeout(struct timer *timer)
+static void stun_retry_timeout(void *data)
 {
-	sip_endpoint_t *sip_ep = timer->priv;
+	sip_endpoint_t *sip_ep = data;
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "timeout, restart stun lookup\n");
+	LOGP(DSIP, LOGL_DEBUG, "timeout, restart stun lookup\n");
 
 	sip_ep->stun_state = STUN_STATE_UNRESOLVED;
 }
 
-static void register_retry_timeout(struct timer *timer)
+static void register_retry_timeout(void *data)
 {
-	sip_endpoint_t *sip_ep = timer->priv;
+	sip_endpoint_t *sip_ep = data;
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "timeout, restart register\n");
+	LOGP(DSIP, LOGL_DEBUG, "timeout, restart register\n");
 
 	/* if we have a handle, destroy it and becom unregistered, so registration is
 	 * triggered next */
 	if (sip_ep->register_handle) {
 		/* stop option timer */
-		timer_stop(&sip_ep->register_option_timer);
-		PDEBUG(DSIP, DEBUG_DEBUG, "destroying nua_handle %p\n", sip_ep->register_handle);
+		osmo_timer_del(&sip_ep->register_option_timer);
+		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", sip_ep->register_handle);
 		nua_handle_destroy(sip_ep->register_handle);
 		sip_ep->register_handle = NULL;
 	}
 	sip_ep->register_state = REGISTER_STATE_UNREGISTERED;
 }
 
-static void register_expire_timeout(struct timer *timer)
+static void register_expire_timeout(void *data)
 {
-	sip_endpoint_t *sip_ep = timer->priv;
+	sip_endpoint_t *sip_ep = data;
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "timeout, registration expired\n");
+	LOGP(DSIP, LOGL_DEBUG, "timeout, registration expired\n");
 
-	PDEBUG(DSIP, DEBUG_INFO, "Peer is now unregistered, due to registration timeout.\n");
+	LOGP(DSIP, LOGL_INFO, "Peer is now unregistered, due to registration timeout.\n");
 	sip_ep->remote_peer = NULL;
 }
 
-static void register_option_timeout(struct timer *timer)
+static void register_option_timeout(void *data)
 {
-	sip_endpoint_t *sip_ep = timer->priv;
+	sip_endpoint_t *sip_ep = data;
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "register options timer fired\n");
+	LOGP(DSIP, LOGL_DEBUG, "register options timer fired\n");
 
-	PDEBUG(DSIP, DEBUG_INFO, "Sending OPTIONS (registration)\n");
+	LOGP(DSIP, LOGL_INFO, "Sending OPTIONS (registration)\n");
 
 	nua_options(sip_ep->register_handle,
 		TAG_END());
@@ -1877,7 +1881,7 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 
 	sip_ep = calloc(1, sizeof(*sip_ep));
 	if (!sip_ep) {
-		PDEBUG(DSIP, DEBUG_ERROR, "No mem!\n");
+		LOGP(DSIP, LOGL_ERROR, "No mem!\n");
 		return NULL;
 	}
 
@@ -1917,15 +1921,15 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 	sip_ep->stun_interval = stun_interval;
 
 	/* create timers */
-	timer_init(&sip_ep->stun_retry_timer, stun_retry_timeout, sip_ep);
-	timer_init(&sip_ep->register_retry_timer, register_retry_timeout, sip_ep);
-	timer_init(&sip_ep->register_expire_timer, register_expire_timeout, sip_ep);
-	timer_init(&sip_ep->register_option_timer, register_option_timeout, sip_ep);
+	osmo_timer_setup(&sip_ep->stun_retry_timer, stun_retry_timeout, sip_ep);
+	osmo_timer_setup(&sip_ep->register_retry_timer, register_retry_timeout, sip_ep);
+	osmo_timer_setup(&sip_ep->register_expire_timer, register_expire_timeout, sip_ep);
+	osmo_timer_setup(&sip_ep->register_option_timer, register_option_timeout, sip_ep);
 
 	/* init root object */
 	sip_ep->su_root = su_root_create(sip_ep);
 	if (!sip_ep->su_root) {
-		PDEBUG(DSIP, DEBUG_ERROR, "Failed to create SIP root\n");
+		LOGP(DSIP, LOGL_ERROR, "Failed to create SIP root\n");
 		goto error;
 	}
 
@@ -1935,7 +1939,7 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 		strcat(local, ":5060");
 	sip_ep->nua = nua_create(sip_ep->su_root, sip_message, sip_ep, NUTAG_URL(local), TAG_END());
 	if (!sip_ep->nua) {
-		PDEBUG(DSIP, DEBUG_ERROR, "Failed to create SIP stack object\n");
+		LOGP(DSIP, LOGL_ERROR, "Failed to create SIP stack object\n");
 		goto error;
 	}
 	nua_set_params(sip_ep->nua,
@@ -1968,18 +1972,18 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 			STUNTAG_SERVER(sip_ep->stun_server),
 			TAG_NULL());
 		if (!sip_ep->stun_handle) {
-			PDEBUG(DSIP, DEBUG_ERROR, "Failed to create STUN handle\n");
+			LOGP(DSIP, LOGL_ERROR, "Failed to create STUN handle\n");
 			goto error;
 		}
 		sip_ep->stun_socket = su_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 		if (sip_ep->stun_socket < 0) {
-			PDEBUG(DSIP, DEBUG_ERROR, "Failed to create STUN socket\n");
+			LOGP(DSIP, LOGL_ERROR, "Failed to create STUN socket\n");
 			goto error;
 		}
 		sip_ep->stun_state = STUN_STATE_UNRESOLVED;
 	}
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "SIP endpoint created\n");
+	LOGP(DSIP, LOGL_DEBUG, "SIP endpoint created\n");
 
 	return sip_ep;
 
@@ -1993,10 +1997,10 @@ void sip_endpoint_destroy(sip_endpoint_t *sip_ep)
 {
 	if (!sip_ep)
 		return;
-	timer_exit(&sip_ep->stun_retry_timer);
-	timer_exit(&sip_ep->register_retry_timer);
-	timer_exit(&sip_ep->register_expire_timer);
-	timer_exit(&sip_ep->register_option_timer);
+	osmo_timer_del(&sip_ep->stun_retry_timer);
+	osmo_timer_del(&sip_ep->register_retry_timer);
+	osmo_timer_del(&sip_ep->register_expire_timer);
+	osmo_timer_del(&sip_ep->register_option_timer);
 	if (sip_ep->stun_socket)
 		su_close(sip_ep->stun_socket);
 	if (sip_ep->stun_handle)
@@ -2015,7 +2019,7 @@ void sip_endpoint_destroy(sip_endpoint_t *sip_ep)
 		nua_destroy(sip_ep->nua);
 	free(sip_ep);
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "SIP endpoint destroyed\n");
+	LOGP(DSIP, LOGL_DEBUG, "SIP endpoint destroyed\n");
 }
 
 extern su_log_t su_log_default[];
@@ -2036,7 +2040,7 @@ int sip_init(int debug_level)
 		//su_log_set_level(soa_log, debug_level);
 	}
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "SIP globals initialized\n");
+	LOGP(DSIP, LOGL_DEBUG, "SIP globals initialized\n");
 
 	return 0;
 }
@@ -2047,7 +2051,7 @@ void sip_exit(void)
 	su_home_deinit(sip_home);
 	su_deinit();
 
-	PDEBUG(DSIP, DEBUG_DEBUG, "SIP globals de-initialized\n");
+	LOGP(DSIP, LOGL_DEBUG, "SIP globals de-initialized\n");
 }
 
 /* trigger stun resolver */
@@ -2058,21 +2062,21 @@ static void sip_handle_stun(sip_endpoint_t *sip_ep)
 	switch (sip_ep->stun_state) {
 	case STUN_STATE_UNRESOLVED:
 
-		PDEBUG(DSIP, DEBUG_INFO, "STUN resolving for public IP\n");
+		LOGP(DSIP, LOGL_INFO, "STUN resolving for public IP\n");
 
 		rc = stun_bind(sip_ep->stun_handle, stun_bind_cb, (stun_discovery_magic_t *)sip_ep,
 			STUNTAG_SOCKET(sip_ep->stun_socket),
 			STUNTAG_REGISTER_EVENTS(1),
 			TAG_NULL());
 		if (rc < 0) {
-			PDEBUG(DSIP, DEBUG_ERROR, "Failed to call stun_bind()\n");
+			LOGP(DSIP, LOGL_ERROR, "Failed to call stun_bind()\n");
 			sip_ep->stun_state = STUN_STATE_FAILED;
 			/* start timer for next stun request (after failing) with STUN_RETRY_TIMER */
-			timer_start(&sip_ep->stun_retry_timer, STUN_RETRY_TIMER);
+			osmo_timer_schedule(&sip_ep->stun_retry_timer, STUN_RETRY_TIMER,0);
 			break;
 		}
 
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> Server = %s\n", sip_ep->stun_server);
+		LOGP(DSIP, LOGL_DEBUG, " -> Server = %s\n", sip_ep->stun_server);
 
 		sip_ep->stun_state = STUN_STATE_RESOLVING;
 		break;
@@ -2096,20 +2100,20 @@ static void sip_handle_register(sip_endpoint_t *sip_ep)
 		if (sip_ep->stun_handle && sip_ep->stun_state != STUN_STATE_RESOLVED)
 			return;
 
-		PDEBUG(DSIP, DEBUG_INFO, "Sending REGISTER\n");
+		LOGP(DSIP, LOGL_INFO, "Sending REGISTER\n");
 
 		sip_ep->register_handle = nua_handle(sip_ep->nua, NULL, TAG_END());
 		if (!sip_ep->register_handle) {
-			PDEBUG(DSIP, DEBUG_ERROR, "Failed to create handle\n");
+			LOGP(DSIP, LOGL_ERROR, "Failed to create handle\n");
 			sip_ep->register_state = REGISTER_STATE_FAILED;
 			break;
 		}
-		PDEBUG(DSIP, DEBUG_DEBUG, "new nua_handle %p (register)\n", sip_ep->register_handle);
+		LOGP(DSIP, LOGL_DEBUG, "new nua_handle %p (register)\n", sip_ep->register_handle);
 
 		sprintf(from, "sip:%s@%s", sip_ep->register_user, sip_ep->register_peer);
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> From = %s\n", from);
+		LOGP(DSIP, LOGL_DEBUG, " -> From = %s\n", from);
 		sprintf(to, "sip:%s@%s", sip_ep->register_user, sip_ep->register_peer);
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> To = %s\n", to);
+		LOGP(DSIP, LOGL_DEBUG, " -> To = %s\n", to);
 
 		/* use public_ip if set, otherwise use local_peer */
 		if (sip_ep->public_ip[0])
@@ -2126,11 +2130,11 @@ static void sip_handle_register(sip_endpoint_t *sip_ep)
 			strcat(contact, ":");
 			strcat(contact, p);
 		}
-		PDEBUG(DSIP, DEBUG_DEBUG, " -> Contact = %s\n", contact);
+		LOGP(DSIP, LOGL_DEBUG, " -> Contact = %s\n", contact);
 
 		if (sip_ep->register_interval) {
 			sprintf(expires, "%d", sip_ep->register_interval + 60);
-			PDEBUG(DSIP, DEBUG_DEBUG, " -> Expires = %s\n", expires);
+			LOGP(DSIP, LOGL_DEBUG, " -> Expires = %s\n", expires);
 		}
 
 		nua_register(sip_ep->register_handle,

@@ -34,8 +34,6 @@ Doxyfile
 
 .*.sw?
 
-src/libdebug/libdebug.a
+src/liblogging/liblogging.a
 src/liboptions/liboptions.a
-src/libosmocc/libosmocc.a
-src/libtimer/libtimer.a
 src/sip/osmo-cc-sip-endpoint
