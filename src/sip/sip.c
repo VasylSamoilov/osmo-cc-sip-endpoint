@@ -50,7 +50,7 @@
 
 static void invite_option_timeout(void *data);
 
-call_t *call_create(sip_endpoint_t *sip_ep)
+static call_t *call_create(sip_endpoint_t *sip_ep)
 {
 	call_t *call, **call_p;
 
@@ -74,7 +74,7 @@ call_t *call_create(sip_endpoint_t *sip_ep)
 	return call;
 }
 
-void call_destroy(call_t *call)
+static void call_destroy(call_t *call)
 {
 	call_t **call_p;
 
@@ -173,7 +173,7 @@ static const char *sdp_replace_contact(const char *input, const char *address)
 	return sdp;
 }
 
-void rtp_peer_nat(sip_endpoint_t *sip_ep, char **sdp_p)
+static void rtp_peer_nat(sip_endpoint_t *sip_ep, char **sdp_p)
 {
 	if (sip_ep->remote_nat_rtp && sip_ep->remote_peer[0]) {
 		/* replace peer by remote contact, note that port in peer is ignored */
@@ -939,7 +939,7 @@ void cc_message(osmo_cc_endpoint_t *ep, uint32_t callref, osmo_cc_msg_t *msg)
  * messages from SIP stack
  */
 
-void block_address(const char *block_failure, const char *src_addr, const char *why)
+static void block_address(const char *block_failure, const char *src_addr, const char *why)
 {
 	char command[256];
 
