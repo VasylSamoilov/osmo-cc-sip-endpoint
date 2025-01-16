@@ -1169,6 +1169,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	nua_event_data_t const *data = nua_event_data(saved);
 	su_addrinfo_t *addrinfo = msg_addrinfo(data->e_msg);
 	const char *from = "", *to = "", *from_name = "", *to_name = "";
+	char from_name_unquoted[256] = "";
 	sip_authorization_t const *authorization;
 	char src_addr[256];
 	char user_agent[256] = "";
@@ -1291,8 +1292,20 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		osmo_cc_add_ie_calling(msg, OSMO_CC_TYPE_UNKNOWN, OSMO_CC_PLAN_TELEPHONY, OSMO_CC_PRESENT_NOT_AVAIL, OSMO_CC_SCREEN_NETWORK, "");
 	} else {
 		osmo_cc_add_ie_calling(msg, OSMO_CC_TYPE_UNKNOWN, OSMO_CC_PLAN_TELEPHONY, OSMO_CC_PRESENT_ALLOWED, OSMO_CC_SCREEN_NETWORK, from);
-		if (from_name[0])
-			osmo_cc_add_ie_calling_name(msg, from_name);
+		if (from_name[0]) {
+			/* remove quotes */
+			if (from_name[0] == '"') {
+				/* skip leading quote */
+				strncpy(from_name_unquoted, from_name + 1, sizeof(from_name_unquoted) - 1);
+				from_name_unquoted[sizeof(from_name_unquoted) - 1] = 0;
+				/* trailing quote */
+				from_name_unquoted[strlen(from_name_unquoted) - 1] = 0;
+				if (from_name_unquoted[0])
+					osmo_cc_add_ie_calling_name(msg, from_name_unquoted);
+			}
+			else
+				osmo_cc_add_ie_calling_name(msg, from_name);
+		}
 	}
 
 	/* dialing information */
