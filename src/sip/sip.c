@@ -35,6 +35,7 @@
 #include <sofia-sip/stun_tag.h>
 #include <sofia-sip/su_md5.h>
 #include <sofia-sip/msg_addr.h>
+#include <sofia-sip/msg_types.h>
 #include "sip.h"
 
 #ifndef SOFIA_SIP_GCC_4_8_PATCH_APLLIED
@@ -479,6 +480,8 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 {
 	char from[512] = "";
 	char asserted_id[256] = "", asserted_msg[512] = "";
+	uint8_t bearer_coding, bearer_cap, bearer_mode;
+	char bearer_msg[512] = "";
 	char to[512] = "";
 	char contact[1024] = "";
 	sip_cseq_t *cseq = NULL;
@@ -561,6 +564,16 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		LOGP(DSIP, LOGL_DEBUG, " -> Asserted ID = %s\n", asserted_id);
 	}
 
+	/* bearer */
+	rc = osmo_cc_get_ie_bearer(msg, 0, &bearer_coding, &bearer_cap, &bearer_mode);
+	if (rc >= 0) {
+		snprintf(bearer_msg, sizeof(bearer_msg), "X-ISDN-Bearer-Coding: %s\nX-ISDN-Bearer-Capability: %s\nX-ISDN-Bearer-Mode: %s",
+				osmo_cc_coding_value2name(bearer_coding), osmo_cc_capability_value2name(bearer_cap), osmo_cc_mode_value2name(bearer_mode));
+		LOGP(DSIP, LOGL_DEBUG, " -> Bearer Coding/Capability/Mode = %s/%s/%s\n",
+				osmo_cc_coding_value2name(bearer_coding), osmo_cc_capability_value2name(bearer_cap), osmo_cc_mode_value2name(bearer_mode));
+		bearer_msg[sizeof(bearer_msg) - 1] = '\0';
+	}
+
 	/* SDP */
 	char sdp_buffer[65536];
 	rc = osmo_cc_get_ie_sdp(msg, 0, sdp_buffer, sizeof(sdp_buffer));
@@ -583,6 +596,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		TAG_IF(to[0], SIPTAG_TO_STR(to)),
 		TAG_IF(asserted_msg[0], SIPTAG_HEADER_STR(asserted_msg)),
 		TAG_IF(contact[0], SIPTAG_CONTACT_STR(contact)),
+		TAG_IF(bearer_msg[0], SIPTAG_HEADER_STR(bearer_msg)),
 		TAG_IF(cseq, SIPTAG_CSEQ(cseq)),
 		NUTAG_MEDIA_ENABLE(0),
 
@@ -1169,6 +1183,9 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	nua_event_data_t const *data = nua_event_data(saved);
 	su_addrinfo_t *addrinfo = msg_addrinfo(data->e_msg);
 	const char *from = "", *to = "", *from_name = "", *to_name = "";
+	msg_unknown_t *msg_unk;
+	const char *bearer_coding = "", *bearer_cap = "", *bearer_mode = "";
+	uint8_t bearer_coding_val = OSMO_CC_CODING_ITU_T, bearer_cap_val = OSMO_CC_CAPABILITY_SPEECH, bearer_mode_val = OSMO_CC_MODE_CIRCUIT;
 	char from_name_unquoted[256] = "";
 	sip_authorization_t const *authorization;
 	char src_addr[256];
@@ -1220,6 +1237,25 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		strncpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
 		user_agent[sizeof(user_agent) - 1] = '\0';
 		LOGP(DSIP, LOGL_DEBUG, " -> User Agent \"%s\"\n", user_agent);
+	}
+
+	if (sip->sip_unknown) {
+		msg_unk = sip->sip_unknown;
+		do {
+			if (!strcmp("X-ISDN-Bearer-Coding", msg_unk->un_name)) {
+				bearer_coding = msg_unk->un_value;
+				LOGP(DSIP, LOGL_DEBUG, " -> Bearer Coding \"%s\"\n", bearer_coding);
+			}
+			else if (!strcmp("X-ISDN-Bearer-Capability", msg_unk->un_name)) {
+				bearer_cap = msg_unk->un_value;
+				LOGP(DSIP, LOGL_DEBUG, " -> Bearer Capability \"%s\"\n", bearer_cap);
+			}
+			else if (!strcmp("X-ISDN-Bearer-Mode", msg_unk->un_name)) {
+				bearer_mode = msg_unk->un_value;
+				LOGP(DSIP, LOGL_DEBUG, " -> Bearer Mode \"%s\"\n", bearer_mode);
+			}
+			msg_unk = msg_unk->un_next;
+		} while (msg_unk);
 	}
 
 	if (call->sip_ep->remote_user_agent && !!strcmp(user_agent, call->sip_ep->remote_user_agent)) {
@@ -1281,7 +1317,6 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	osmo_cc_add_ie_calling_network(msg, OSMO_CC_NETWORK_SIP_NONE, "");
 	osmo_cc_add_ie_calling_interface(msg, call->sip_ep->name);
 
-
 	if (call->sdp_request) {
 		/* send SDP answer */
 		osmo_cc_add_ie_sdp(msg, call->sdp_request);
@@ -1313,6 +1348,18 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		osmo_cc_add_ie_called(msg, OSMO_CC_TYPE_UNKNOWN, OSMO_CC_PLAN_TELEPHONY, to);
 		if (to_name[0])
 			osmo_cc_add_ie_called_name(msg, to_name);
+	}
+
+	/* bearer */
+	if (bearer_coding[0] || bearer_cap[0] || bearer_mode[0]) {
+		if (bearer_coding[0])
+			bearer_coding_val = osmo_cc_coding_name2value(bearer_coding);
+		if (bearer_cap[0])
+			bearer_cap_val = osmo_cc_capability_name2value(bearer_cap);
+		if (bearer_mode[0])
+			bearer_mode_val = osmo_cc_mode_name2value(bearer_mode);
+
+		osmo_cc_add_ie_bearer(msg, bearer_coding_val, bearer_cap_val, bearer_mode_val);
 	}
 
 	/* complete */
