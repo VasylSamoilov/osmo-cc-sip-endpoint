@@ -1242,15 +1242,15 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	if (sip->sip_unknown) {
 		msg_unk = sip->sip_unknown;
 		do {
-			if (!strcmp("X-ISDN-Bearer-Coding", msg_unk->un_name)) {
+			if (!strcasecmp("X-ISDN-Bearer-Coding", msg_unk->un_name)) {
 				bearer_coding = msg_unk->un_value;
 				LOGP(DSIP, LOGL_DEBUG, " -> Bearer Coding \"%s\"\n", bearer_coding);
 			}
-			else if (!strcmp("X-ISDN-Bearer-Capability", msg_unk->un_name)) {
+			else if (!strcasecmp("X-ISDN-Bearer-Capability", msg_unk->un_name)) {
 				bearer_cap = msg_unk->un_value;
 				LOGP(DSIP, LOGL_DEBUG, " -> Bearer Capability \"%s\"\n", bearer_cap);
 			}
-			else if (!strcmp("X-ISDN-Bearer-Mode", msg_unk->un_name)) {
+			else if (!strcasecmp("X-ISDN-Bearer-Mode", msg_unk->un_name)) {
 				bearer_mode = msg_unk->un_value;
 				LOGP(DSIP, LOGL_DEBUG, " -> Bearer Mode \"%s\"\n", bearer_mode);
 			}
