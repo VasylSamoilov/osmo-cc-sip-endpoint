@@ -118,8 +118,8 @@ static void new_state(call_t *call, enum sip_state state)
 static const char *sdp_replace_contact(const char *input, const char *address)
 {
 	static char sdp[65000];
-	char check[6], *type;
-	int i = 0, o = 0;
+	char line[1024], *type, *p;
+	int l = 0, o = 0;
 
 	switch (osmo_cc_address_type(address)) {
 	case osmo_cc_session_addrtype_ipv4:
@@ -138,36 +138,30 @@ static const char *sdp_replace_contact(const char *input, const char *address)
 			break;
 		/* start over when reading CR/LF */
 		if (*input < 32) {
-			i = 0;
+			l = 0;
 			sdp[o++] = *input++;
 			continue;
 		}
-		/* read string to check */
-		check[i++] = *input;
-		sdp[o++] = *input++;
-		if (i < 5)
-			continue;
-		check[i] = '\0';
-		i = 0; // not required, but just to be safe!
-		/* if string does not match, copy rest of the line */
-		if (!!strcmp(check, "c=IN ")) {
-			while (*input >= 32) {
-				if (o == sizeof(sdp) - 1)
-					break;
-				sdp[o++] = *input++;
-			}
-			continue;
-		}
-		/* replace address */
+		/* read line */
 		while (*input >= 32)
-			input++;
-		if (sizeof(sdp) - o <= strlen(type) + 1 + strlen(address))
+			line[l++] = *input++;
+		line[l] = '\0';
+
+		if (!strncmp(line, "c=IN ", 5)) {
+			/* replace address */
+			sprintf(line, "c=IN %s %s", type, address);
+		} else if (!strncmp(line, "o=", 2)) {
+			/* replace address */
+			if ((p = strstr(line, " IN IP")))
+				sprintf(p, " IN %s %s", type, address);
+		}
+		/* new length */
+		l = strlen(line);
+		/* line */
+		if (o + l >= (int)sizeof(sdp) - 1)
 			break;
-		strcpy(sdp + o, type);
-		o += strlen(type);
-		sdp[o++] = ' ';
-		strcpy(sdp + o, address);
-		o += strlen(address);
+		memcpy(sdp + o, line, l);
+		o += l;
 	}
 
 	sdp[o] = '\0';
