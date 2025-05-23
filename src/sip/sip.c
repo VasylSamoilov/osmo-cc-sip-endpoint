@@ -516,7 +516,10 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		user = call->sip_ep->local_user; // high prio
 	else if (callerid[0])
 		user = callerid; // low prio
-	if (call->sip_ep->public_ip[0])
+	/* replace from: by local peer name, if given, otherwise use public or local ip */
+	if (call->sip_ep->local_peer_name)
+		peer = call->sip_ep->local_peer_name;
+	else if (call->sip_ep->public_ip[0])
 		peer = call->sip_ep->public_ip;
 	else
 		peer = call->sip_ep->local_peer;
@@ -1964,7 +1967,7 @@ static void register_option_timeout(void *data)
 		TAG_END());
 }
 
-sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, const char *name, const char *local_user, const char *local_peer, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int options_interval, int stun_interval, int expires, const char *block_failure)
+sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int options_interval, int stun_interval, int expires, const char *block_failure)
 {
 	sip_endpoint_t *sip_ep;
 	char local[256];
@@ -1983,6 +1986,7 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 
 	sip_ep->local_user = local_user;
 	sip_ep->local_peer = local_peer;
+	sip_ep->local_peer_name = local_peer_name;
 	sip_ep->remote_user = remote_user;
 	sip_ep->remote_peer = remote_peer;
 	sip_ep->asserted_id = asserted_id;

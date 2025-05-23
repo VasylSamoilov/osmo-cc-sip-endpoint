@@ -40,6 +40,7 @@ const char *user_agent = "osmo-cc-sip-endpoint";
 const char *remote_user_agent = NULL;
 const char *local_user = NULL;
 const char *local_peer = NULL;
+const char *local_peer_name = NULL;
 const char *remote_user = NULL;
 const char *remote_peer = NULL;
 const char *asserted_id = NULL;
@@ -94,6 +95,9 @@ static void print_help()
 	printf(" -l --local [<user>@]<address>\n");
 	printf("        Give local SIP peer. It will be used for local URI.\n");
 	printf("        If user is not given, the caller ID is used as user.\n");
+	printf(" --local-name <name>");
+	printf("        Replace local address (see --local) by given name in the 'From:' header\n");
+	printf("        A local name 'voip.org' will replace 'user@1.2.3.4' with 'user@voip.de.\n");
 	printf(" -r --remote [<user>@]<address>\n");
 	printf("        Give remote SIP peer. It will be used for remote URI.\n");
 	printf("        If user is not given, the dialed number is used as user.\n");
@@ -151,18 +155,19 @@ static void print_help()
 
 #define OPT_SEND_RAP	256
 #define OPT_RECEIVE_RAP	257
-#define OPT_LOCAL_REG	258
-#define OPT_REMOTE_REG	259
-#define OPT_REMOTE_SIP	260
-#define OPT_REMOTE_RTP	261
-#define OPT_LOCAL_AUTH	262
-#define OPT_REMOTE_AUTH	263
-#define OPT_REG_INTER	264
-#define OPT_OPT_INTER	265
-#define OPT_STUN_INTER	266
-#define OPT_EXPIRES	267
-#define OPT_REM_AGENT	268
-#define OPT_BLOCK_FAIL	269
+#define OPT_LOCAL_NAME	258
+#define OPT_LOCAL_REG	259
+#define OPT_REMOTE_REG	260
+#define OPT_REMOTE_SIP	261
+#define OPT_REMOTE_RTP	262
+#define OPT_LOCAL_AUTH	263
+#define OPT_REMOTE_AUTH	264
+#define OPT_REG_INTER	265
+#define OPT_OPT_INTER	266
+#define OPT_STUN_INTER	267
+#define OPT_EXPIRES	268
+#define OPT_REM_AGENT	269
+#define OPT_BLOCK_FAIL	270
 
 static void add_options(void)
 {
@@ -172,6 +177,7 @@ static void add_options(void)
 	option_add(OPT_SEND_RAP, "send-rap", 0);
 	option_add(OPT_RECEIVE_RAP, "receive-rap", 0);
 	option_add('n', "name", 1);
+	option_add(OPT_LOCAL_NAME, "local-name", 1);
 	option_add('l', "local", 1);
 	option_add('r', "remote", 1);
 	option_add('a', "asserted-id", 1);
@@ -233,6 +239,9 @@ static int handle_options(int short_option, int argi, char **argv)
 			local_peer = options_strdup(p + 1);
 		} else
 			local_peer = options_strdup(argv[argi]);
+		break;
+	case OPT_LOCAL_NAME:
+		local_peer_name = options_strdup(argv[argi]);
 		break;
 	case 'r':
 		if ((p = strchr(argv[argi], '@'))) {
@@ -374,7 +383,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (!cc_argc || !!strncasecmp(cc_argv[0], "help", 4)) {
-		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, name, local_user, local_peer, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
+		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, name, local_user, local_peer, local_peer_name, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
 		if (!sip_ep) {
 			LOGP(DSIP, LOGL_ERROR, "SIP initializing failed!\n");
 			goto error;
