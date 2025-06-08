@@ -1505,7 +1505,7 @@ static void call_r_options(call_t *call, int status, char const *phrase)
 
 	LOGP(DSIP, LOGL_INFO, "Received OPTIONS response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
-	if (status >= 200 && status <= 499) {
+	if (status >= 200 && status <= 299) {
 		LOGP(DSIP, LOGL_DEBUG, "scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
 		/* restart option timer */
 		osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->options_interval,0);
