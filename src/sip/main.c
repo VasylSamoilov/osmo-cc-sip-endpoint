@@ -35,6 +35,7 @@ int num_kanal = 1;
 int sofia_debug = 0;
 int send_no_ringing_after_progress = 1;
 int receive_no_ringing_after_progress = 1;
+int forward_disconnect = 0;
 const char *name = "sip";
 const char *user_agent = "osmo-cc-sip-endpoint";
 const char *remote_user_agent = NULL;
@@ -89,6 +90,8 @@ static void print_help()
 	printf("        Expect to receive extra ringing response (180), after progress response\n");
 	printf("        (183) was received. By default, progress response is treated as\n");
 	printf("        ringing.\n");
+	printf("    --forward-disconnect\n");
+	printf("        Send BYE/CANCEL on disconnect. Don't keep connection to forward audio.\n");
 	printf(" -n --name <interface name>\n");
 	printf("        Give name of this interface. It will be sent in each call towards\n");
 	printf("        remote interface. (default = '%s')\n", name);
@@ -155,19 +158,20 @@ static void print_help()
 
 #define OPT_SEND_RAP	256
 #define OPT_RECEIVE_RAP	257
-#define OPT_LOCAL_NAME	258
-#define OPT_LOCAL_REG	259
-#define OPT_REMOTE_REG	260
-#define OPT_REMOTE_SIP	261
-#define OPT_REMOTE_RTP	262
-#define OPT_LOCAL_AUTH	263
-#define OPT_REMOTE_AUTH	264
-#define OPT_REG_INTER	265
-#define OPT_OPT_INTER	266
-#define OPT_STUN_INTER	267
-#define OPT_EXPIRES	268
-#define OPT_REM_AGENT	269
-#define OPT_BLOCK_FAIL	270
+#define OPT_DISCONNECT	258
+#define OPT_LOCAL_NAME	259
+#define OPT_LOCAL_REG	260
+#define OPT_REMOTE_REG	261
+#define OPT_REMOTE_SIP	262
+#define OPT_REMOTE_RTP	263
+#define OPT_LOCAL_AUTH	264
+#define OPT_REMOTE_AUTH	265
+#define OPT_REG_INTER	266
+#define OPT_OPT_INTER	267
+#define OPT_STUN_INTER	268
+#define OPT_EXPIRES	269
+#define OPT_REM_AGENT	270
+#define OPT_BLOCK_FAIL	271
 
 static void add_options(void)
 {
@@ -176,6 +180,7 @@ static void add_options(void)
 	option_add('D', "sofia-debug", 1);
 	option_add(OPT_SEND_RAP, "send-rap", 0);
 	option_add(OPT_RECEIVE_RAP, "receive-rap", 0);
+	option_add(OPT_DISCONNECT, "forward-disconnect", 0);
 	option_add('n', "name", 1);
 	option_add(OPT_LOCAL_NAME, "local-name", 1);
 	option_add('l', "local", 1);
@@ -228,6 +233,9 @@ static int handle_options(int short_option, int argi, char **argv)
 		break;
 	case OPT_RECEIVE_RAP:
 		receive_no_ringing_after_progress = 0;
+		break;
+	case OPT_DISCONNECT:
+		forward_disconnect = 1;
 		break;
 	case 'n':
 		name = options_strdup(argv[argi]);
@@ -383,7 +391,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (!cc_argc || !!strncasecmp(cc_argv[0], "help", 4)) {
-		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, name, local_user, local_peer, local_peer_name, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
+		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, forward_disconnect, name, local_user, local_peer, local_peer_name, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
 		if (!sip_ep) {
 			LOGP(DSIP, LOGL_ERROR, "SIP initializing failed!\n");
 			goto error;
