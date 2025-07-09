@@ -814,9 +814,10 @@ static void rej_req(call_t *call, osmo_cc_msg_t *msg)
 
 static void disc_req(call_t *call, osmo_cc_msg_t *msg)
 {
-	uint8_t location, isdn_cause, socket_cause;
+	uint8_t coding, location, progress, isdn_cause, socket_cause;
 	uint16_t sip_cause;
 	int rc;
+	bool disc_audio = false;
 
 	rc = osmo_cc_get_ie_cause(msg, 0, &location, &isdn_cause, &sip_cause, &socket_cause);
 	if (rc < 0) {
@@ -825,9 +826,24 @@ static void disc_req(call_t *call, osmo_cc_msg_t *msg)
 		sip_cause = 486;
 	}
 
-	new_state(call, SIP_STATE_OUT_DISC);
+	/* Do not release, if there is late audio. */
+	rc = osmo_cc_get_ie_progress(msg, 0, &coding, &location, &progress);
+	if (rc >= 0 && coding == OSMO_CC_CODING_ITU_T && (progress == 1 || progress == 8))
+		disc_audio = true;
 
-	release_and_destroy(call, isdn_cause, sip_cause, isdn_cause, sip_cause, "");
+	/* Answer call to play back disconnect audio. */
+	if (disc_audio && call->state == SIP_STATE_IN_INVITE) {
+		char sdp[65536];
+
+		rc = osmo_cc_get_ie_sdp(msg, 0, sdp, sizeof(sdp));
+		if (rc >= 0)
+			send_progress_sdp(call, sdp);
+
+		new_state(call, SIP_STATE_OUT_DISC);
+	}
+
+	if (!disc_audio)
+		release_and_destroy(call, isdn_cause, sip_cause, isdn_cause, sip_cause, "");
 }
 
 static void rel_req(call_t *call, osmo_cc_msg_t *msg)
