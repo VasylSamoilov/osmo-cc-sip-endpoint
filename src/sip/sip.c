@@ -472,7 +472,7 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 
 static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 {
-	char from[512] = "";
+	char from[1024] = "";
 	char asserted_id[256] = "", asserted_msg[512] = "";
 	uint8_t bearer_coding, bearer_cap, bearer_mode;
 	char bearer_msg[512] = "";
@@ -518,9 +518,9 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	else
 		peer = call->sip_ep->local_peer;
 	if (user)
-		sprintf(from, "sip:%s@%s", user, peer);
+		snprintf(from, sizeof(from), "sip:%s@%s", user, peer);
 	else
-		sprintf(from, "sip:%s", peer);
+		snprintf(from, sizeof(from), "sip:%s", peer);
 	LOGP(DSIP, LOGL_DEBUG, " -> From = %s\n", from);
 
 	/* contact information, equal to 'from', but with port number added, if not already exists */
@@ -994,7 +994,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	getnameinfo(addrinfo->ai_addr, (socklen_t)addrinfo->ai_addrlen, src_addr, sizeof(src_addr), NULL, 0, NI_NUMERICHOST);
 	LOGP(DSIP, LOGL_DEBUG, " -> from source address: %s\n", src_addr);
 
-	if (!sip->sip_contact || !sip->sip_contact->m_url || !sip->sip_contact->m_url->url_host) {
+	if (!sip->sip_contact || !sip->sip_contact->m_url->url_host) {
 		LOGP(DSIP, LOGL_NOTICE, "Not found, because we don't have a contact line");
 		LOGP(DSIP, LOGL_INFO, "Sending REGISTER response: %d %s (registration)\n", SIP_404_NOT_FOUND);
 		nua_respond(nh, SIP_403_FORBIDDEN, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
@@ -1209,13 +1209,13 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	int status;
 
 	if (sip->sip_from) {
-		if (sip->sip_from->a_url && sip->sip_from->a_url->url_user)
+		if (sip->sip_from->a_url->url_user)
 			from = sip->sip_from->a_url->url_user;
 		if (sip->sip_from->a_display)
 			from_name = sip->sip_from->a_display;
 	}
 	if (sip->sip_to) {
-		if (sip->sip_to->a_url && sip->sip_to->a_url->url_user)
+		if (sip->sip_to->a_url->url_user)
 			to = sip->sip_to->a_url->url_user;
 		if (sip->sip_to->a_display)
 			to_name = sip->sip_to->a_display;
