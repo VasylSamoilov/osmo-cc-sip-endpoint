@@ -1403,9 +1403,38 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	}
 }
 
+static const char *parse_history(const char *value)
+{
+	const char *number = NULL, *p;
+	int i;
+	static char buffer[64];
+
+	/* Find last value */
+	p = value;
+	while ((p = strstr(p, "sip:"))) {
+		p += 4;
+		number = p;
+	}
+
+	if (number) {
+		for (i = 0; number[i] && i < (int)sizeof(buffer) - 1; i++) {
+			if (!strchr("+0123456789*#abcde", number[i]))
+				break;
+			buffer[i] = number[i];
+		}
+		buffer[i] = '\0';
+
+		return buffer;
+	}
+
+	return NULL;
+}
+
 static void call_r_invite(call_t *call, int status, char const *phrase, nua_handle_t *nh, sip_t const *sip)
 {
 	osmo_cc_msg_t *msg;
+	sip_unknown_t *history_info;
+	const char *redirection_nr = NULL;
 	int rc;
 
 	if (call->state == SIP_STATE_CONNECT)
@@ -1445,6 +1474,30 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 
 		/* create osmo-cc message */
 		msg = osmo_cc_new_msg(OSMO_CC_MSG_ALERT_IND);
+
+		/* send message to osmo-cc */
+		osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
+		return;
+	case 181:
+		/* Get last history value. */
+		for (history_info = sip->sip_unknown; history_info; history_info = history_info->un_next) {
+			if (!!strcasecmp(history_info->un_name, "History-Info"))
+				continue;
+			redirection_nr = parse_history(history_info->un_value);
+		}
+		/* create osmo-cc message */
+		msg = osmo_cc_new_msg(OSMO_CC_MSG_NOTIFY_IND);
+		/* redirection notification */
+		osmo_cc_add_ie_notify(msg, OSMO_CC_NOTIFY_CALL_IS_DIVERTING);
+		/* where to redirect */
+		if (redirection_nr) {
+			if (redirection_nr[0] == '+')
+				osmo_cc_add_ie_redir(msg, OSMO_CC_TYPE_INTERNATIONAL, OSMO_CC_PLAN_TELEPHONY, OSMO_CC_PRESENT_ALLOWED, OSMO_CC_SCREEN_NETWORK, OSMO_CC_REDIR_REASON_UNKNOWN, redirection_nr + 1);
+			else
+				osmo_cc_add_ie_redir(msg, OSMO_CC_TYPE_UNKNOWN, OSMO_CC_PLAN_TELEPHONY, OSMO_CC_PRESENT_ALLOWED, OSMO_CC_SCREEN_NETWORK, OSMO_CC_REDIR_REASON_UNKNOWN, redirection_nr);
+		} else {
+			osmo_cc_add_ie_redir(msg, OSMO_CC_TYPE_UNKNOWN, OSMO_CC_PLAN_TELEPHONY, OSMO_CC_PRESENT_NOT_AVAIL, OSMO_CC_SCREEN_NETWORK, OSMO_CC_REDIR_REASON_UNKNOWN, "");
+		}
 
 		/* send message to osmo-cc */
 		osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
