@@ -88,6 +88,7 @@ typedef struct sip_endpoint {
 	int		shutdown_complete;
 
 	/* register process */
+	char		local_contact[1024];
 	char		remote_contact_user[256];
 	char		remote_contact_peer[256];
 	char		register_nonce[64];
@@ -112,6 +113,7 @@ typedef struct sip_call {
 
 	struct osmo_timer_list	invite_option_timer;
 
+	char		local_contact[1024];
 	char		*sdp_request, *sdp_response;
 	int		sdp_sent;
 	int		alerting_sent;

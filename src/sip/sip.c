@@ -466,6 +466,33 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 	call_destroy(call);
 }
 
+static const char *create_contact(sip_endpoint_t *sip_ep, char *contact, const char *user)
+{
+	const char *peer, *p;
+
+	/* provide contact with correct peer */
+	if (sip_ep->public_ip[0])
+		peer = sip_ep->public_ip;
+	else
+		peer = sip_ep->local_peer;
+	if (user)
+		sprintf(contact, "sip:%s@%s", user, peer);
+	else
+		sprintf(contact, "sip:%s", peer);
+	/* if port is not set (maybe public IP), get it from local_peer */
+	if (!strchr(peer, ':')) {
+		/* append port of local peer or use 5060, if not exits */
+		p = osmo_cc_port_of_address(sip_ep->local_peer);
+		if (!p)
+			p = "5060";
+		strcat(contact, ":");
+		strcat(contact, p);
+	}
+	LOGP(DSIP, LOGL_DEBUG, " -> Contact = %s\n", contact);
+
+	return contact;
+}
+
 /*
  * messages from from CC
  */
@@ -477,12 +504,11 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	uint8_t bearer_coding, bearer_cap, bearer_mode;
 	char bearer_msg[512] = "";
 	char to[512] = "";
-	char contact[1024] = "";
 	sip_cseq_t *cseq = NULL;
 	uint8_t type, plan, present, screen;
 	char callerid[256], dialing[256];
 	const char *sdp = sdp;
-	const char *user, *peer, *p;
+	const char *user, *peer;
 	int rc;
 
 	if (!call->sip_ep->remote_peer || !call->sip_ep->remote_peer[0]) {
@@ -501,7 +527,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	}
 	LOGP(DSIP, LOGL_DEBUG, " -> new nua_handle %p\n", call->nua_handle);
 	
-	/* caller information (also used for contact) */
+	/* caller information */
 	rc = osmo_cc_get_ie_calling(msg, 0, &type, &plan, &present, &screen, callerid, sizeof(callerid));
 	if (rc < 0)
 		callerid[0] = '\0';
@@ -523,18 +549,8 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		snprintf(from, sizeof(from), "sip:%s", peer);
 	LOGP(DSIP, LOGL_DEBUG, " -> From = %s\n", from);
 
-	/* contact information, equal to 'from', but with port number added, if not already exists */
-	strcpy(contact, from);
-	/* if port is not set (maybe public IP), get it from local_peer */
-	if (!strchr(peer, ':')) {
-		/* append port of local peer or use 5060, if not exits */
-		p = osmo_cc_port_of_address(call->sip_ep->local_peer);
-		if (!p)
-			p = "5060";
-		strcat(contact, ":");
-		strcat(contact, p);
-	}
-	LOGP(DSIP, LOGL_DEBUG, " -> Contact = %s\n", contact);
+	/* contact information */
+	create_contact(call->sip_ep, call->local_contact, user);
 
 	/* dialing information */
 	rc = osmo_cc_get_ie_called(msg, 0, &type, &plan, dialing, sizeof(dialing));
@@ -592,7 +608,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		TAG_IF(from[0], SIPTAG_FROM_STR(from)),
 		TAG_IF(to[0], SIPTAG_TO_STR(to)),
 		TAG_IF(asserted_msg[0], SIPTAG_HEADER_STR(asserted_msg)),
-		TAG_IF(contact[0], SIPTAG_CONTACT_STR(contact)),
+		TAG_IF(call->local_contact[0], SIPTAG_CONTACT_STR(call->local_contact)),
 		TAG_IF(bearer_msg[0], SIPTAG_HEADER_STR(bearer_msg)),
 		TAG_IF(cseq, SIPTAG_CSEQ(cseq)),
 		NUTAG_MEDIA_ENABLE(0),
@@ -610,35 +626,8 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
 }
 
-static const char *response_contact(call_t *call)
-{
-	static char contact[1024] = "";
-	const char *peer, *p;
-
-	/* provide contact with correct peer */
-	if (call->sip_ep->public_ip[0])
-		peer = call->sip_ep->public_ip;
-	else
-		peer = call->sip_ep->local_peer;
-	sprintf(contact, "sip:%s", peer);
-	/* if port is not set (maybe public IP), get it from local_peer */
-	if (!strchr(peer, ':')) {
-		/* append port of local peer or use 5060, if not exits */
-		p = osmo_cc_port_of_address(call->sip_ep->local_peer);
-		if (!p)
-			p = "5060";
-		strcat(contact, ":");
-		strcat(contact, p);
-	}
-	LOGP(DSIP, LOGL_DEBUG, " -> Contact = %s\n", contact);
-
-	return contact;
-}
-
 static void send_progress_sdp(call_t *call, const char *sdp)
 {
-	const char *contact;
-
 	if (call->sdp_sent)
 		return;
 
@@ -654,11 +643,9 @@ static void send_progress_sdp(call_t *call, const char *sdp)
 
 	LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_183_SESSION_PROGRESS, call->cc_callref);
 
-	contact = response_contact(call);
-
 	nua_respond(call->nua_handle, SIP_183_SESSION_PROGRESS,
 		NUTAG_MEDIA_ENABLE(0),
-		TAG_IF(contact[0], SIPTAG_CONTACT_STR(contact)),
+		TAG_IF(call->local_contact[0], SIPTAG_CONTACT_STR(call->local_contact)),
 		TAG_IF(sdp, SIPTAG_CONTENT_TYPE_STR("application/sdp")),
 		TAG_IF(sdp, SIPTAG_PAYLOAD_STR(sdp)),
 		TAG_END());
@@ -689,7 +676,6 @@ static void alert_req(call_t *call, osmo_cc_msg_t *msg)
 {
 	char sdp[65536];
 	int rc;
-	const char *contact;
 
 	rc = osmo_cc_get_ie_sdp(msg, 0, sdp, sizeof(sdp));
 	if (rc >= 0)
@@ -700,12 +686,10 @@ static void alert_req(call_t *call, osmo_cc_msg_t *msg)
 		return;
 	}
 
-	contact = response_contact(call);
-
 	LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_180_RINGING, call->cc_callref);
 
 	nua_respond(call->nua_handle, SIP_180_RINGING,
-		TAG_IF(contact[0], SIPTAG_CONTACT_STR(contact)),
+		TAG_IF(call->local_contact[0], SIPTAG_CONTACT_STR(call->local_contact)),
 		TAG_END());
 }
 
@@ -714,7 +698,6 @@ static void setup_rsp(call_t *call, osmo_cc_msg_t *msg)
 	char sdp_buffer[65536];
 	const char *sdp;
 	int rc;
-	const char *contact;
 
 	rc = osmo_cc_get_ie_sdp(msg, 0, sdp_buffer, sizeof(sdp_buffer));
 	if (rc < 0) {
@@ -736,13 +719,11 @@ static void setup_rsp(call_t *call, osmo_cc_msg_t *msg)
 	} else
 		LOGP(DSIP, LOGL_INFO, "There was no SDP received during PROC/ALERT/PROGRESS/SETUP-RSP from Osmo-CC. The call will fail due to missing SDP. (callref %d)\n", call->cc_callref);
 
-	contact = response_contact(call);
-
 	LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 
 	nua_respond(call->nua_handle, SIP_200_OK,
 		NUTAG_MEDIA_ENABLE(0),
-		TAG_IF(contact[0], SIPTAG_CONTACT_STR(contact)),
+		TAG_IF(call->local_contact[0], SIPTAG_CONTACT_STR(call->local_contact)),
 		TAG_IF(sdp, SIPTAG_CONTENT_TYPE_STR("application/sdp")),
 		TAG_IF(sdp, SIPTAG_PAYLOAD_STR(sdp)),
 		TAG_END());
@@ -1307,6 +1288,9 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		release_and_destroy(call, 0, 400, 0, SIP_400_BAD_REQUEST);
 		return;
 	}
+
+	/* store contact information for responses */
+	create_contact(call->sip_ep, call->local_contact, NULL);
 
 	/* handle re-invite */
 	if (call->state != SIP_STATE_IDLE) {
@@ -2253,7 +2237,6 @@ static void sip_handle_register(sip_endpoint_t *sip_ep)
 	char to[256] = "";
 	char contact[256+10] = "";
 	char expires[256] = "";
-	const char *peer, *p;
 
 	switch (sip_ep->register_state) {
 	case REGISTER_STATE_UNREGISTERED:
@@ -2277,21 +2260,7 @@ static void sip_handle_register(sip_endpoint_t *sip_ep)
 		LOGP(DSIP, LOGL_DEBUG, " -> To = %s\n", to);
 
 		/* use public_ip if set, otherwise use local_peer */
-		if (sip_ep->public_ip[0])
-			peer = sip_ep->public_ip;
-		else
-			peer = sip_ep->local_peer;
-		sprintf(contact, "sip:%s@%s", sip_ep->register_user, peer);
-		/* if port is not set (maybe public IP), get it from local_peer */
-		if (!strchr(peer, ':')) {
-			/* append port of local peer or use 5060, if not exits */
-			p = osmo_cc_port_of_address(sip_ep->local_peer);
-			if (!p)
-				p = "5060";
-			strcat(contact, ":");
-			strcat(contact, p);
-		}
-		LOGP(DSIP, LOGL_DEBUG, " -> Contact = %s\n", contact);
+		create_contact(sip_ep, sip_ep->local_contact, sip_ep->register_user);
 
 		if (sip_ep->register_interval) {
 			sprintf(expires, "%d", sip_ep->register_interval + 60);
