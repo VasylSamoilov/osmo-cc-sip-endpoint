@@ -50,6 +50,7 @@
 #define NUTAG_WITH_THIS_MSG(msg) nutag_with, tag_ptr_v(msg)
 
 static void invite_option_timeout(void *data);
+static void disconnect_timeout(void *data);
 
 static call_t *call_create(sip_endpoint_t *sip_ep)
 {
@@ -69,6 +70,7 @@ static call_t *call_create(sip_endpoint_t *sip_ep)
 	call->sip_ep = sip_ep;
 
 	osmo_timer_setup(&call->invite_option_timer, invite_option_timeout, call);
+	osmo_timer_setup(&call->disconnect_timer, disconnect_timeout, call);
 
 	LOGP(DSIP, LOGL_DEBUG, "Created new call\n");
 
@@ -91,6 +93,7 @@ static void call_destroy(call_t *call)
 	free(call->sdp_request);
 	free(call->sdp_response);
 	osmo_timer_del(&call->invite_option_timer);
+	osmo_timer_del(&call->disconnect_timer);
 
 	free(call);
 
@@ -403,6 +406,8 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 	char isdn_cause_str[256] = "", sip_cause_str[256] = "";
 	osmo_cc_msg_t *msg;
 	uint32_t cc_callref = call->cc_callref;
+
+	osmo_timer_del(&call->disconnect_timer);
 
 	if (isdn_cause) {
 		sprintf(isdn_cause_str, "Q.850;cause=%d;text=\"%s\"", isdn_cause, "");
@@ -793,18 +798,28 @@ static void rej_req(call_t *call, osmo_cc_msg_t *msg)
 	release_and_destroy(call, 0, 0, isdn_cause, sip_cause, "");
 }
 
+static void disconnect_timeout(void *data)
+{
+	call_t *call = data;
+
+	LOGP(DSIP, LOGL_DEBUG, "invite options timer fired\n");
+
+	LOGP(DSIP, LOGL_INFO, "Releasing call after disconnect timeout (callref %d)\n", call->cc_callref);
+
+	release_and_destroy(call, call->disconnect_isdn_cause, call->disconnect_sip_cause, call->disconnect_isdn_cause, call->disconnect_sip_cause, "");
+}
+
 static void disc_req(call_t *call, osmo_cc_msg_t *msg)
 {
-	uint8_t coding, location, progress, isdn_cause, socket_cause;
-	uint16_t sip_cause;
+	uint8_t coding, location, progress, socket_cause;
 	int rc;
 	bool disc_audio = false;
 
-	rc = osmo_cc_get_ie_cause(msg, 0, &location, &isdn_cause, &sip_cause, &socket_cause);
+	rc = osmo_cc_get_ie_cause(msg, 0, &location, &call->disconnect_isdn_cause, &call->disconnect_sip_cause, &socket_cause);
 	if (rc < 0) {
 		location = OSMO_CC_LOCATION_BEYOND_INTERWORKING;
-		isdn_cause = OSMO_CC_ISDN_CAUSE_NORM_CALL_CLEAR;
-		sip_cause = 486;
+		call->disconnect_isdn_cause = OSMO_CC_ISDN_CAUSE_NORM_CALL_CLEAR;
+		call->disconnect_sip_cause = 486;
 	}
 
 	/* Do not release, if there is late audio. But only if we don't force forwarding disconnect. */
@@ -822,11 +837,14 @@ static void disc_req(call_t *call, osmo_cc_msg_t *msg)
 		if (rc >= 0)
 			send_progress_sdp(call, sdp);
 
+		osmo_timer_del(&call->disconnect_timer);
 		new_state(call, SIP_STATE_OUT_DISC);
 	}
 
+	osmo_timer_schedule(&call->disconnect_timer, 30,0);
+
 	if (!disc_audio)
-		release_and_destroy(call, isdn_cause, sip_cause, isdn_cause, sip_cause, "");
+		release_and_destroy(call, call->disconnect_isdn_cause, call->disconnect_sip_cause, call->disconnect_isdn_cause, call->disconnect_sip_cause, "");
 }
 
 static void rel_req(call_t *call, osmo_cc_msg_t *msg)

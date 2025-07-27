@@ -113,11 +113,14 @@ typedef struct sip_call {
 	nua_handle_t	*nua_handle;
 
 	struct osmo_timer_list	invite_option_timer;
+	struct osmo_timer_list	disconnect_timer;
 
 	char		local_contact[1024];
 	char		*sdp_request, *sdp_response;
 	int		sdp_sent;
 	int		alerting_sent;
+	uint8_t		disconnect_isdn_cause;
+	uint16_t	disconnect_sip_cause;
 
 } call_t;
 
