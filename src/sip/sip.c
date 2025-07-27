@@ -1545,13 +1545,18 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 	release_and_destroy(call, 0, status, 0, 0, "");
 }
 
-static void call_i_options(call_t *call, nua_handle_t *nh)
+static void call_i_options(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const *sip)
 {
+	nua_saved_event_t saved[1];
+	nua_save_event(nua, saved);
+	nua_event_data_t const *data = nua_event_data(saved);
+
 	LOGP(DSIP, LOGL_INFO, "Received OPTIONS (callref %d)\n", call->cc_callref);
 
 	LOGP(DSIP, LOGL_INFO, "Sending OPTIONS response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 
-	nua_respond(nh, SIP_200_OK, TAG_END());
+	nua_respond(nh, SIP_200_OK, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_IF(sip->sip_record_route, SIPTAG_RECORD_ROUTE(sip->sip_record_route)), TAG_END());
+	nua_destroy_event(saved);
 }
 
 static void call_r_options(call_t *call, int status, char const *phrase)
@@ -1881,7 +1886,7 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		LOGP(DSIP, LOGL_DEBUG, "active received\n");
 		break;
 	case nua_i_options:
-		call_i_options(call, nh);
+		call_i_options(call, nua, nh, sip);
 		break;
 	case nua_r_options:
 		call_r_options(call, status, phrase);
