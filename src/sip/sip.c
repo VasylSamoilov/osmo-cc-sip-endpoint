@@ -1098,14 +1098,11 @@ static void ep_r_register(sip_endpoint_t *sip_ep, int status, char const *phrase
 				osmo_timer_schedule(&sip_ep->register_retry_timer, sip_ep->register_interval,0);
 			sip_ep->register_state = REGISTER_STATE_REGISTERED;
 		}
-#if 0
-//register options does not work
 		/* start option timer */
 		if (sip_ep->options_interval) {
 			LOGP(DSIP, LOGL_DEBUG, "Register ok, scheduling option timer with %d seconds\n", sip_ep->options_interval);
 			osmo_timer_schedule(&sip_ep->register_option_timer, sip_ep->options_interval,0);
 		}
-#endif
 		break;
 	case 401:
 	case 407:
@@ -1132,7 +1129,7 @@ static void ep_r_register(sip_endpoint_t *sip_ep, int status, char const *phrase
 	}
 }
 
-static void ep_i_options(nua_t *nua, nua_handle_t *nh)
+static void ep_i_options(nua_t *nua, nua_handle_t *nh, sip_t const *sip)
 {
 	LOGP(DSIP, LOGL_INFO, "Received OPTIONS (registration)\n");
 
@@ -1142,7 +1139,7 @@ static void ep_i_options(nua_t *nua, nua_handle_t *nh)
 
 	LOGP(DSIP, LOGL_INFO, "Sending OPTIONS response: %d %s (registration)\n", SIP_200_OK);
 
-	nua_respond(nh, SIP_200_OK, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
+	nua_respond(nh, SIP_200_OK, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_IF(sip->sip_record_route, SIPTAG_RECORD_ROUTE(sip->sip_record_route)), TAG_END());
 	nua_destroy_event(saved);
 	LOGP(DSIP, LOGL_DEBUG, "nua_handle %p (register)\n", nh);
 
@@ -1153,8 +1150,6 @@ static void ep_r_options(sip_endpoint_t __attribute__((unused)) *sip_ep, int sta
 {
 	LOGP(DSIP, LOGL_INFO, "Received OPTIONS response: %d %s (registration)\n", status, phrase);
 
-#if 0
-//register options does not work
 	if (status >= 200 && status <= 299) {
 		LOGP(DSIP, LOGL_DEBUG, "options ok, scheduling option timer with %d seconds\n", sip_ep->options_interval);
 		/* restart option timer */
@@ -1169,7 +1164,6 @@ static void ep_r_options(sip_endpoint_t __attribute__((unused)) *sip_ep, int sta
 	sip_ep->register_handle = NULL;
 	/* if failed, start register interval timer with REGISTER_RETRY_TIMER */
 	osmo_timer_schedule(&sip_ep->register_retry_timer, REGISTER_RETRY_TIMER,0);
-#endif
 }
 
 static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const *sip)
@@ -1817,7 +1811,7 @@ static void sip_message(nua_event_t event, int status, char const *phrase, nua_t
 		break;
 	case nua_i_options:
 		if (!call) {
-			ep_i_options(nua, nh);
+			ep_i_options(nua, nh, sip);
 			if (sip_ep->register_handle != nh) {
 				LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", nh);
 				nua_handle_destroy(nh);
