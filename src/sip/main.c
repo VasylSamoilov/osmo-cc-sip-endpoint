@@ -59,7 +59,8 @@ const char *auth_realm = NULL;
 const char *public_ip = NULL;
 const char *stun_server = NULL;
 int register_interval = 600;
-int options_interval = 60;
+int register_options_interval = 0;
+int call_options_interval = 0;
 int stun_interval = 60;
 int expires = 0;
 const char *block_failure = NULL;
@@ -140,7 +141,8 @@ static void print_help()
 	printf(" -S --stun-server <address>\n");
 	printf("        Instead of dynamic public IP, a STUN server can be given.\n");
 	printf("    --register-interval <seconds> (default = %d seconds)\n", register_interval);
-	printf("    --options-interval <seconds> (default = %d seconds)\n", options_interval);
+	printf("    --register-options-interval <seconds> | 0 to disable (default = %d seconds)\n", register_options_interval);
+	printf("    --call-options-interval <seconds>  | 0 to disable (default = %d seconds)\n", call_options_interval);
 	printf("    --stun-interval <seconds> (default = %d seconds)\n", stun_interval);
 	printf("    --expires <seconds> | 0 (default = %d seconds)\n", expires);
 	printf("        Alter intervals, if needed.\n");
@@ -167,11 +169,12 @@ static void print_help()
 #define OPT_LOCAL_AUTH	264
 #define OPT_REMOTE_AUTH	265
 #define OPT_REG_INTER	266
-#define OPT_OPT_INTER	267
-#define OPT_STUN_INTER	268
-#define OPT_EXPIRES	269
-#define OPT_REM_AGENT	270
-#define OPT_BLOCK_FAIL	271
+#define OPT_OPT_R_INTER	267
+#define OPT_OPT_C_INTER	268
+#define OPT_STUN_INTER	269
+#define OPT_EXPIRES	270
+#define OPT_REM_AGENT	271
+#define OPT_BLOCK_FAIL	272
 
 static void add_options(void)
 {
@@ -197,7 +200,8 @@ static void add_options(void)
 	option_add('P', "public-ip", 1);
 	option_add('S', "stun-server", 1);
 	option_add(OPT_REG_INTER, "register-interval", 1);
-	option_add(OPT_OPT_INTER, "options-interval", 1);
+	option_add(OPT_OPT_R_INTER, "register-options-interval", 1);
+	option_add(OPT_OPT_C_INTER, "call-options-interval", 1);
 	option_add(OPT_STUN_INTER, "stun-interval", 1);
 	option_add(OPT_EXPIRES, "expires", 1);
 	option_add('U', "user-agent", 1);
@@ -304,8 +308,11 @@ static int handle_options(int short_option, int argi, char **argv)
 	case OPT_REG_INTER:
 		register_interval = atoi(argv[argi]);
 		break;
-	case OPT_OPT_INTER:
-		options_interval = atoi(argv[argi]);
+	case OPT_OPT_R_INTER:
+		register_options_interval = atoi(argv[argi]);
+		break;
+	case OPT_OPT_C_INTER:
+		call_options_interval = atoi(argv[argi]);
 		break;
 	case OPT_STUN_INTER:
 		stun_interval = atoi(argv[argi]);
@@ -391,7 +398,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (!cc_argc || !!strncasecmp(cc_argv[0], "help", 4)) {
-		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, forward_disconnect, name, local_user, local_peer, local_peer_name, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, options_interval, stun_interval, expires, block_failure);
+		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, forward_disconnect, name, local_user, local_peer, local_peer_name, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, register_options_interval, call_options_interval, stun_interval, expires, block_failure);
 		if (!sip_ep) {
 			LOGP(DSIP, LOGL_ERROR, "SIP initializing failed!\n");
 			goto error;

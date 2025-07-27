@@ -1099,9 +1099,9 @@ static void ep_r_register(sip_endpoint_t *sip_ep, int status, char const *phrase
 			sip_ep->register_state = REGISTER_STATE_REGISTERED;
 		}
 		/* start option timer */
-		if (sip_ep->options_interval) {
-			LOGP(DSIP, LOGL_DEBUG, "Register ok, scheduling option timer with %d seconds\n", sip_ep->options_interval);
-			osmo_timer_schedule(&sip_ep->register_option_timer, sip_ep->options_interval,0);
+		if (sip_ep->register_options_interval) {
+			LOGP(DSIP, LOGL_DEBUG, "Register ok, scheduling option timer with %d seconds\n", sip_ep->register_options_interval);
+			osmo_timer_schedule(&sip_ep->register_option_timer, sip_ep->register_options_interval,0);
 		}
 		break;
 	case 401:
@@ -1151,9 +1151,9 @@ static void ep_r_options(sip_endpoint_t __attribute__((unused)) *sip_ep, int sta
 	LOGP(DSIP, LOGL_INFO, "Received OPTIONS response: %d %s (registration)\n", status, phrase);
 
 	if (status >= 200 && status <= 299) {
-		LOGP(DSIP, LOGL_DEBUG, "options ok, scheduling option timer with %d seconds\n", sip_ep->options_interval);
+		LOGP(DSIP, LOGL_DEBUG, "options ok, scheduling option timer with %d seconds\n", sip_ep->register_options_interval);
 		/* restart option timer */
-		osmo_timer_schedule(&sip_ep->register_option_timer, sip_ep->options_interval,0);
+		osmo_timer_schedule(&sip_ep->register_option_timer, sip_ep->register_options_interval,0);
 		return;
 	}
 
@@ -1375,9 +1375,9 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
 
 	/* start option timer */
-	if (call->sip_ep->options_interval) {
-		LOGP(DSIP, LOGL_DEBUG, "Invite received, scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
-		osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->options_interval,0);
+	if (call->sip_ep->call_options_interval) {
+		LOGP(DSIP, LOGL_DEBUG, "Invite received, scheduling option timer with %d seconds\n", call->sip_ep->call_options_interval);
+		osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->call_options_interval,0);
 	}
 }
 
@@ -1508,9 +1508,9 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 			return;
 
 		/* start option timer */
-		if (call->sip_ep->options_interval) {
-			LOGP(DSIP, LOGL_DEBUG, "Invite response, scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
-			osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->options_interval,0);
+		if (call->sip_ep->call_options_interval) {
+			LOGP(DSIP, LOGL_DEBUG, "Invite response, scheduling option timer with %d seconds\n", call->sip_ep->call_options_interval);
+			osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->call_options_interval,0);
 		}
 
 		/* create osmo-cc message */
@@ -1560,9 +1560,9 @@ static void call_r_options(call_t *call, int status, char const *phrase)
 	LOGP(DSIP, LOGL_INFO, "Received OPTIONS response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
 	if (status >= 200 && status <= 299) {
-		LOGP(DSIP, LOGL_DEBUG, "scheduling option timer with %d seconds\n", call->sip_ep->options_interval);
+		LOGP(DSIP, LOGL_DEBUG, "scheduling option timer with %d seconds\n", call->sip_ep->call_options_interval);
 		/* restart option timer */
-		osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->options_interval,0);
+		osmo_timer_schedule(&call->invite_option_timer, call->sip_ep->call_options_interval,0);
 		return;
 	}
 
@@ -2015,7 +2015,7 @@ static void register_option_timeout(void *data)
 		TAG_END());
 }
 
-sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, int forward_disconnect, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int options_interval, int stun_interval, int expires, const char *block_failure)
+sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, int forward_disconnect, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int register_options_interval, int call_options_interval, int stun_interval, int expires, const char *block_failure)
 {
 	sip_endpoint_t *sip_ep;
 	char local[256];
@@ -2061,7 +2061,8 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 	sip_ep->stun_server = stun_server;
 
 	sip_ep->register_interval = register_interval;
-	sip_ep->options_interval = options_interval;
+	sip_ep->register_options_interval = register_options_interval;
+	sip_ep->call_options_interval = call_options_interval;
 	sip_ep->stun_interval = stun_interval;
 
 	/* create timers */
