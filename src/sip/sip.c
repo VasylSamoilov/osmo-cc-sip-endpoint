@@ -823,7 +823,7 @@ static void disc_req(call_t *call, osmo_cc_msg_t *msg)
 	}
 
 	/* Do not release, if there is late audio. But only if we don't force forwarding disconnect. */
-	if (!call->sip_ep->forward_disconnect) {
+	if (call->sip_ep->disconnect_timeout) {
 		rc = osmo_cc_get_ie_progress(msg, 0, &coding, &location, &progress);
 		if (rc >= 0 && coding == OSMO_CC_CODING_ITU_T && (progress == 1 || progress == 8))
 			disc_audio = true;
@@ -841,7 +841,8 @@ static void disc_req(call_t *call, osmo_cc_msg_t *msg)
 		new_state(call, SIP_STATE_OUT_DISC);
 	}
 
-	osmo_timer_schedule(&call->disconnect_timer, 30,0);
+	if (disc_audio)
+		osmo_timer_schedule(&call->disconnect_timer, call->sip_ep->disconnect_timeout,0);
 
 	if (!disc_audio)
 		release_and_destroy(call, call->disconnect_isdn_cause, call->disconnect_sip_cause, call->disconnect_isdn_cause, call->disconnect_sip_cause, "");
@@ -2033,7 +2034,7 @@ static void register_option_timeout(void *data)
 		TAG_END());
 }
 
-sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, int forward_disconnect, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int register_options_interval, int call_options_interval, int stun_interval, int expires, const char *block_failure)
+sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, int disconnect_timeout, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int register_options_interval, int call_options_interval, int stun_interval, int expires, const char *block_failure)
 {
 	sip_endpoint_t *sip_ep;
 	char local[256];
@@ -2047,7 +2048,7 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 
 	sip_ep->send_no_ringing_after_progress = send_no_ringing_after_progress;
 	sip_ep->receive_no_ringing_after_progress = receive_no_ringing_after_progress;
-	sip_ep->forward_disconnect = forward_disconnect;
+	sip_ep->disconnect_timeout = disconnect_timeout;
 
 	sip_ep->name = name;
 

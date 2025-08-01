@@ -39,7 +39,7 @@ typedef struct sip_endpoint {
 	/* setting flags */
 	int		send_no_ringing_after_progress;
 	int		receive_no_ringing_after_progress;
-	int		forward_disconnect;
+	int		disconnect_timeout;
 
 	/* endpoint */
 	osmo_cc_endpoint_t cc_ep;
