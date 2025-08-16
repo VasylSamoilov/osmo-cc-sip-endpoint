@@ -2254,7 +2254,6 @@ static void sip_handle_register(sip_endpoint_t *sip_ep)
 {
 	char from[256] = "";
 	char to[256] = "";
-	char contact[256+10] = "";
 	char expires[256] = "";
 
 	switch (sip_ep->register_state) {
@@ -2289,7 +2288,7 @@ static void sip_handle_register(sip_endpoint_t *sip_ep)
 		nua_register(sip_ep->register_handle,
 			TAG_IF(from[0], SIPTAG_FROM_STR(from)),
 			TAG_IF(to[0], SIPTAG_TO_STR(to)),
-			TAG_IF(contact[0], SIPTAG_CONTACT_STR(contact)),
+			TAG_IF(sip_ep->local_contact[0], SIPTAG_CONTACT_STR(sip_ep->local_contact)),
 			TAG_IF(expires[0], SIPTAG_EXPIRES_STR(expires)),
 			NUTAG_OUTBOUND("no-validate"), // do not validate outbound
 //			NUTAG_OUTBOUND("no-options-keepalive"), NUTAG_KEEPALIVE(0), // prevent sending options, but this causes outbound to validate
