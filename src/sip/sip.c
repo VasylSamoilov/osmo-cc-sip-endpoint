@@ -439,7 +439,8 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 	if (call->nua_handle && (isdn_cause || sip_cause)) {
 		if (call->state == SIP_STATE_IN_INVITE) {
 			LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", sip_cause, sip_cause_text, cc_callref);
-			nua_respond(call->nua_handle, (sip_cause < 300) ? 486 : sip_cause, sip_cause_text, // if no usable sip_cause, use 486 (Busy Here) 
+			/* If sip_cause_text is NULL, Sofia will generate it. */
+			nua_respond(call->nua_handle, (sip_cause < 300) ? 486 : sip_cause, sip_cause_text,
 				TAG_IF(isdn_cause_str[0], SIPTAG_REASON_STR(isdn_cause_str)),
 				TAG_END());
 		} else
@@ -518,7 +519,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 
 	if (!call->sip_ep->remote_peer || !call->sip_ep->remote_peer[0]) {
 		LOGP(DSIP, LOGL_NOTICE, "No remote peer set or no peer has registered to us.\n");
-		release_and_destroy(call, OSMO_CC_ISDN_CAUSE_DEST_OOO, 0, 0, 0, "");
+		release_and_destroy(call, OSMO_CC_ISDN_CAUSE_DEST_OOO, 0, 0, 0, NULL);
 		return;
 	}
 
@@ -527,7 +528,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	call->nua_handle = nua_handle(call->sip_ep->nua, NULL, TAG_END());
 	if (!call->nua_handle) {
 		LOGP(DSIP, LOGL_ERROR, "Failed to create handle\n");
-		release_and_destroy(call, OSMO_CC_ISDN_CAUSE_TEMP_FAILURE, 0, 0, 0, "");
+		release_and_destroy(call, OSMO_CC_ISDN_CAUSE_TEMP_FAILURE, 0, 0, 0, NULL);
 		return;
 	}
 	LOGP(DSIP, LOGL_DEBUG, " -> new nua_handle %p\n", call->nua_handle);
@@ -795,7 +796,7 @@ static void rej_req(call_t *call, osmo_cc_msg_t *msg)
 		sip_cause = 486;
 	}
 
-	release_and_destroy(call, 0, 0, isdn_cause, sip_cause, "");
+	release_and_destroy(call, 0, 0, isdn_cause, sip_cause, NULL);
 }
 
 static void disconnect_timeout(void *data)
@@ -806,7 +807,7 @@ static void disconnect_timeout(void *data)
 
 	LOGP(DSIP, LOGL_INFO, "Releasing call after disconnect timeout (callref %d)\n", call->cc_callref);
 
-	release_and_destroy(call, call->disconnect_isdn_cause, call->disconnect_sip_cause, call->disconnect_isdn_cause, call->disconnect_sip_cause, "");
+	release_and_destroy(call, call->disconnect_isdn_cause, call->disconnect_sip_cause, call->disconnect_isdn_cause, call->disconnect_sip_cause, NULL);
 }
 
 static void disc_req(call_t *call, osmo_cc_msg_t *msg)
@@ -845,7 +846,7 @@ static void disc_req(call_t *call, osmo_cc_msg_t *msg)
 		osmo_timer_schedule(&call->disconnect_timer, call->sip_ep->disconnect_timeout,0);
 
 	if (!disc_audio)
-		release_and_destroy(call, call->disconnect_isdn_cause, call->disconnect_sip_cause, call->disconnect_isdn_cause, call->disconnect_sip_cause, "");
+		release_and_destroy(call, call->disconnect_isdn_cause, call->disconnect_sip_cause, call->disconnect_isdn_cause, call->disconnect_sip_cause, NULL);
 }
 
 static void rel_req(call_t *call, osmo_cc_msg_t *msg)
@@ -863,7 +864,7 @@ static void rel_req(call_t *call, osmo_cc_msg_t *msg)
 
 	new_state(call, SIP_STATE_OUT_RELEASE);
 
-	release_and_destroy(call, isdn_cause, sip_cause, isdn_cause, sip_cause, "");
+	release_and_destroy(call, isdn_cause, sip_cause, isdn_cause, sip_cause, NULL);
 }
 
 void cc_message(osmo_cc_endpoint_t *ep, uint32_t callref, osmo_cc_msg_t *msg)
@@ -1467,7 +1468,7 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 		LOGP(DSIP, LOGL_DEBUG, "Invite challenge received\n");
 		rc = authenticate(call->sip_ep, nh, sip);
 		if (rc < 0) {
-			release_and_destroy(call, 0, status, 0, 0, "");
+			release_and_destroy(call, 0, status, 0, 0, NULL);
 		}
 		return;
 	}
@@ -1579,7 +1580,7 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 		return;
 	}
 
-	release_and_destroy(call, 0, status, 0, 0, "");
+	release_and_destroy(call, 0, status, 0, 0, NULL);
 }
 
 static void call_i_options(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const *sip)
@@ -1744,7 +1745,7 @@ static void call_r_bye(call_t *call, int status, char const *phrase)
 {
 	LOGP(DSIP, LOGL_INFO, "Received BYE response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
-	release_and_destroy(call, 0, status, 0, 0, "");
+	release_and_destroy(call, 0, status, 0, 0, NULL);
 }
 
 static void call_i_cancel(call_t *call, nua_handle_t *nh, sip_t const *sip)
@@ -1804,7 +1805,7 @@ static void call_r_cancel(call_t *call, int status, char const *phrase)
 {
 	LOGP(DSIP, LOGL_INFO, "Received CANCEL response: %d %s (callref %d)\n", status, phrase, call->cc_callref);
 
-	release_and_destroy(call, 0, status, 0, 0, "");
+	release_and_destroy(call, 0, status, 0, 0, NULL);
 }
 
 static void call_i_state(call_t *call, int status, char const *phrase)
