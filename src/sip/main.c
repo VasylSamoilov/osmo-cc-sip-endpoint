@@ -64,6 +64,8 @@ int call_options_interval = 0;
 int stun_interval = 60;
 int expires = 0;
 const char *block_failure = NULL;
+const char *match_from_host = NULL;
+const char *match_to_host = NULL;
 #define MAX_CC_ARGS 1024
 static int cc_argc = 0;
 static const char *cc_argv[MAX_CC_ARGS];
@@ -151,10 +153,16 @@ static void print_help()
 	printf("        Any string that is used as user agent. (default = '%s')\n", user_agent);
 	printf("    --remote-user-agent \"<string>\"\n");
 	printf("        Allow given remote user agent only. (default = any agent allowed)\n");
+	printf("    --match-from-host \"<host>\"\n");
+	printf("        Only allow incoming INVITE, if the host matches with the From header.\n");
+	printf("    --match-to-host \"<to>\"\n");
+	printf("        Only allow incoming INVITE, if the host matches with the To header.\n");
 	printf("    --block-failure \"iptables -A INPUT -s %%s -j DROP\"\n");
 	printf("        Define a command to execute, if authentication fails. '%%s' will be\n");
 	printf("        replaced by the IP addess of the remote peer. If remote user agent is\n");
-	printf("        given and does not match, this command is executed also.\n");
+	printf("        given and does not match or if the from-host is given and does not\n");
+	printf("	match or if the to-host is given and does not match, this command is\n");
+	printf("	executed also.\n");
 	printf(" -C --cc \"<osmo-cc arg>\" [--cc ...]\n");
 	printf("        Pass arguments to Osmo-CC endpoint. Use '-cc help' for description.\n");
 }
@@ -175,7 +183,9 @@ static void print_help()
 #define OPT_STUN_INTER	269
 #define OPT_EXPIRES	270
 #define OPT_REM_AGENT	271
-#define OPT_BLOCK_FAIL	272
+#define OPT_FROM_HOST	272
+#define OPT_TO_HOST	273
+#define OPT_BLOCK_FAIL	274
 
 static void add_options(void)
 {
@@ -208,6 +218,8 @@ static void add_options(void)
 	option_add('U', "user-agent", 1);
 	option_add('C', "cc", 1);
 	option_add(OPT_REM_AGENT, "remote-user-agent", 1);
+	option_add(OPT_FROM_HOST, "match-from-host", 1);
+	option_add(OPT_TO_HOST, "match-to-host", 1);
 	option_add(OPT_BLOCK_FAIL, "block-failure", 1);
 }
 
@@ -327,6 +339,12 @@ static int handle_options(int short_option, int argi, char **argv)
 	case OPT_REM_AGENT:
 		remote_user_agent = options_strdup(argv[argi]);
 		break;
+	case OPT_FROM_HOST:
+		match_from_host = options_strdup(argv[argi]);
+		break;
+	case OPT_TO_HOST:
+		match_to_host = options_strdup(argv[argi]);
+		break;
 	case 'C':
 		if (!strcasecmp(argv[argi], "help")) {
 			osmo_cc_help();
@@ -399,7 +417,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (!cc_argc || !!strncasecmp(cc_argv[0], "help", 4)) {
-		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, disconnect_timeout, name, local_user, local_peer, local_peer_name, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, register_options_interval, call_options_interval, stun_interval, expires, block_failure);
+		sip_ep = sip_endpoint_create(user_agent, remote_user_agent, send_no_ringing_after_progress, receive_no_ringing_after_progress, disconnect_timeout, name, local_user, local_peer, local_peer_name, remote_user, remote_peer, asserted_id, local_register, remote_register, remote_nat_sip, remote_nat_rtp, register_user, register_peer, local_auth, remote_auth, auth_user, auth_password, auth_realm, public_ip, stun_server, register_interval, register_options_interval, call_options_interval, stun_interval, expires, block_failure, match_from_host, match_to_host);
 		if (!sip_ep) {
 			LOGP(DSIP, LOGL_ERROR, "SIP initializing failed!\n");
 			goto error;

@@ -1191,7 +1191,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	nua_save_event(nua, saved);
 	nua_event_data_t const *data = nua_event_data(saved);
 	su_addrinfo_t *addrinfo = msg_addrinfo(data->e_msg);
-	const char *from = "", *to = "", *from_name = "", *to_name = "";
+	const char *from = "", *to = "", *from_name = "", *to_name = "", *from_host = "", *to_host = "";
 	msg_unknown_t *msg_unk;
 	const char *bearer_coding = "", *bearer_cap = "", *bearer_mode = "";
 	uint8_t bearer_coding_val = OSMO_CC_CODING_ITU_T, bearer_cap_val = OSMO_CC_CAPABILITY_SPEECH, bearer_mode_val = OSMO_CC_MODE_CIRCUIT;
@@ -1209,12 +1209,16 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 			from = sip->sip_from->a_url->url_user;
 		if (sip->sip_from->a_display)
 			from_name = sip->sip_from->a_display;
+		if (sip->sip_from->a_url->url_host)
+			from_host = sip->sip_from->a_url->url_host;
 	}
 	if (sip->sip_to) {
 		if (sip->sip_to->a_url->url_user)
 			to = sip->sip_to->a_url->url_user;
 		if (sip->sip_to->a_display)
 			to_name = sip->sip_to->a_display;
+		if (sip->sip_to->a_url->url_host)
+			to_host = sip->sip_to->a_url->url_host;
 	}
 
 	if (call->state != SIP_STATE_IDLE)
@@ -1225,8 +1229,8 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	getnameinfo(addrinfo->ai_addr, (socklen_t)addrinfo->ai_addrlen, src_addr, sizeof(src_addr), NULL, 0, NI_NUMERICHOST);
 	LOGP(DSIP, LOGL_DEBUG, " -> from source address: %s\n", src_addr);
 
-	LOGP(DSIP, LOGL_DEBUG, " -> From = %s '%s'\n", from, from_name);
-	LOGP(DSIP, LOGL_DEBUG, " -> To = %s '%s'\n", to, to_name);
+	LOGP(DSIP, LOGL_DEBUG, " -> From = %s@%s '%s'\n", from, from_host, from_name);
+	LOGP(DSIP, LOGL_DEBUG, " -> To = %s@%s '%s'\n", to, to_host, to_name);
 
 	if (call->sip_ep->authenticate_local && call->sip_ep->auth_realm[0] && call->state == SIP_STATE_IDLE) {
 		/* only authenticate remote, if we don't have a re-invite */
@@ -1270,7 +1274,27 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	if (call->sip_ep->remote_user_agent && !!strcmp(user_agent, call->sip_ep->remote_user_agent)) {
 		if (call->sip_ep->block_failure)
 			block_address(call->sip_ep->block_failure, src_addr, "invalid remote user agent");
-		LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d) because user agent does not match\n", SIP_403_FORBIDDEN, call->cc_callref);
+		LOGP(DSIP, LOGL_NOTICE, "Sending INVITE response: %d %s (callref %d) because user agent '%s' is not equal '%s'\n", SIP_403_FORBIDDEN, call->cc_callref, user_agent, call->sip_ep->remote_user_agent);
+		nua_respond(nh, SIP_403_FORBIDDEN, SIPTAG_CONTACT(sip->sip_contact), TAG_END());
+		nua_handle_destroy(nh);
+		call_destroy(call);
+		return;
+	}
+
+	if (call->sip_ep->match_from_host && !!strcmp(from_host, call->sip_ep->match_from_host)) {
+		if (call->sip_ep->block_failure)
+			block_address(call->sip_ep->block_failure, src_addr, "invalid from host");
+		LOGP(DSIP, LOGL_NOTICE, "Sending INVITE response: %d %s (callref %d) because exprected From host '%s is not equal '%s'\n", SIP_403_FORBIDDEN, call->cc_callref, from_host, call->sip_ep->match_from_host);
+		nua_respond(nh, SIP_403_FORBIDDEN, SIPTAG_CONTACT(sip->sip_contact), TAG_END());
+		nua_handle_destroy(nh);
+		call_destroy(call);
+		return;
+	}
+
+	if (call->sip_ep->match_to_host && !!strcmp(to_host, call->sip_ep->match_to_host)) {
+		if (call->sip_ep->block_failure)
+			block_address(call->sip_ep->block_failure, src_addr, "invalid from host");
+		LOGP(DSIP, LOGL_NOTICE, "Sending INVITE response: %d %s (callref %d) because exprected To host '%s is not equal '%s'\n", SIP_403_FORBIDDEN, call->cc_callref, to_host, call->sip_ep->match_to_host);
 		nua_respond(nh, SIP_403_FORBIDDEN, SIPTAG_CONTACT(sip->sip_contact), TAG_END());
 		nua_handle_destroy(nh);
 		call_destroy(call);
@@ -2034,7 +2058,7 @@ static void register_option_timeout(void *data)
 		TAG_END());
 }
 
-sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, int disconnect_timeout, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int register_options_interval, int call_options_interval, int stun_interval, int expires, const char *block_failure)
+sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, int disconnect_timeout, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int register_options_interval, int call_options_interval, int stun_interval, int expires, const char *block_failure, const char *match_from_host, const char *match_to_host)
 {
 	sip_endpoint_t *sip_ep;
 	char local[256];
@@ -2074,6 +2098,8 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 
 	sip_ep->block_failure = block_failure;
 	sip_ep->remote_user_agent = remote_user_agent;
+	sip_ep->match_from_host = match_from_host;
+	sip_ep->match_to_host = match_to_host;
 
 	if (public_ip)
 		strncpy(sip_ep->public_ip, public_ip, sizeof(sip_ep->public_ip) - 1);
