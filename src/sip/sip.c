@@ -1204,6 +1204,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	char auth_str[256] = "";
 	osmo_cc_msg_t *msg;
 	int status;
+	bool reinvite = false;
 
 	if (sip->sip_from) {
 		if (sip->sip_from->a_url->url_user)
@@ -1222,10 +1223,12 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 			to_host = sip->sip_to->a_url->url_host;
 	}
 
-	if (call->state != SIP_STATE_IDLE)
+	if (call->state != SIP_STATE_IDLE) {
 		LOGP(DSIP, LOGL_INFO, "Received RE-INVITE (callref %d)\n", call->cc_callref);
-	else
+		reinvite = true;
+	} else {
 		LOGP(DSIP, LOGL_INFO, "Received INVITE (callref %d)\n", call->cc_callref);
+	}
 
 	getnameinfo(addrinfo->ai_addr, (socklen_t)addrinfo->ai_addrlen, src_addr, sizeof(src_addr), NULL, 0, NI_NUMERICHOST);
 	LOGP(DSIP, LOGL_DEBUG, " -> from source address: %s\n", src_addr);
@@ -1272,7 +1275,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		} while (msg_unk);
 	}
 
-	if (call->sip_ep->remote_user_agent && !!strcmp(user_agent, call->sip_ep->remote_user_agent)) {
+	if (!reinvite && call->sip_ep->remote_user_agent && !!strcmp(user_agent, call->sip_ep->remote_user_agent)) {
 		if (call->sip_ep->block_failure)
 			block_address(call->sip_ep->block_failure, src_addr, "invalid remote user agent");
 		LOGP(DSIP, LOGL_NOTICE, "Sending INVITE response: %d %s (callref %d) because user agent '%s' is not equal '%s'\n", SIP_403_FORBIDDEN, call->cc_callref, user_agent, call->sip_ep->remote_user_agent);
@@ -1282,7 +1285,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		return;
 	}
 
-	if (call->sip_ep->match_from_host && !!strcmp(from_host, call->sip_ep->match_from_host)) {
+	if (!reinvite && call->sip_ep->match_from_host && !!strcmp(from_host, call->sip_ep->match_from_host)) {
 		if (call->sip_ep->block_failure)
 			block_address(call->sip_ep->block_failure, src_addr, "invalid from host");
 		LOGP(DSIP, LOGL_NOTICE, "Sending INVITE response: %d %s (callref %d) because exprected From host '%s is not equal '%s'\n", SIP_403_FORBIDDEN, call->cc_callref, from_host, call->sip_ep->match_from_host);
@@ -1292,7 +1295,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		return;
 	}
 
-	if (call->sip_ep->match_to_host && !!strcmp(to_host, call->sip_ep->match_to_host)) {
+	if (!reinvite && call->sip_ep->match_to_host && !!strcmp(to_host, call->sip_ep->match_to_host)) {
 		if (call->sip_ep->block_failure)
 			block_address(call->sip_ep->block_failure, src_addr, "invalid from host");
 		LOGP(DSIP, LOGL_NOTICE, "Sending INVITE response: %d %s (callref %d) because exprected To host '%s is not equal '%s'\n", SIP_403_FORBIDDEN, call->cc_callref, to_host, call->sip_ep->match_to_host);
