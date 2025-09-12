@@ -998,7 +998,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	LOGP(DSIP, LOGL_DEBUG, " -> from source address: %s\n", src_addr);
 
 	if (!sip->sip_contact || !sip->sip_contact->m_url->url_host) {
-		LOGP(DSIP, LOGL_NOTICE, "Not found, because we don't have a contact line");
+		LOGP(DSIP, LOGL_NOTICE, "Not found, because we don't have a contact line\n");
 		LOGP(DSIP, LOGL_INFO, "Sending REGISTER response: %d %s (registration)\n", SIP_404_NOT_FOUND);
 		nua_respond(nh, SIP_403_FORBIDDEN, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
 		nua_destroy_event(saved);
@@ -1049,7 +1049,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	}
 
 	if (!sip_ep->local_register) {
-		LOGP(DSIP, LOGL_DEBUG, "forbidden, because we don't accept registration");
+		LOGP(DSIP, LOGL_DEBUG, "forbidden, because we don't accept registration\n");
 		LOGP(DSIP, LOGL_INFO, "Sending REGISTER response: %d %s (registration)\n", SIP_403_FORBIDDEN);
 		nua_respond(nh, SIP_403_FORBIDDEN, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
 		nua_destroy_event(saved);
