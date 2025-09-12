@@ -1477,7 +1477,7 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 	}
 
 	/* connect audio */
-	if (status == 183 || (status >= 200 && status <= 299)) {
+	if (status == 180 || status == 183 || (status >= 200 && status <= 299)) {
 		if (sip->sip_payload && sip->sip_payload->pl_data && sip->sip_payload->pl_len) {
 			free(call->sdp_response);
 			call->sdp_response = malloc(sip->sip_payload->pl_len + 1);
@@ -1486,7 +1486,7 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 			rtp_peer_nat(call->sip_ep, &call->sdp_response);
 			osmo_cc_debug_sdp(call->sdp_response);
 		} else if (!call->sdp_response && status >= 200 && status <= 299) {
-			LOGP(DSIP, LOGL_DEBUG, " -> No SDP in message\n");
+			LOGP(DSIP, LOGL_NOTICE, " -> No SDP in message\n");
 			release_and_destroy(call, 0, 400, 0, SIP_400_BAD_REQUEST);
 			return;
 		}
