@@ -1323,7 +1323,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		memcpy(call->sdp_request, sip->sip_payload->pl_data, sip->sip_payload->pl_len);
 		call->sdp_request[sip->sip_payload->pl_len] = '\0';
 		rtp_peer_nat(call->sip_ep, &call->sdp_request);
-	} else {
+	} else if (!reinvite) {
 		LOGP(DSIP, LOGL_DEBUG, " -> No SDP in message\n");
 		new_state(call, SIP_STATE_IN_INVITE);
 		release_and_destroy(call, 0, 400, 0, SIP_400_BAD_REQUEST);
