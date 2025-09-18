@@ -118,7 +118,7 @@ typedef struct sip_call {
 	struct osmo_timer_list	disconnect_timer;
 
 	char		local_contact[1024];
-	char		*sdp_request, *sdp_response;
+	char		*sdp_local, *sdp_remote;
 	int		sdp_sent;
 	int		alerting_sent;
 	uint8_t		disconnect_isdn_cause;

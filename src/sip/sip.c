@@ -90,8 +90,8 @@ static void call_destroy(call_t *call)
 	}
 	*call_p = call->next;
 
-	free(call->sdp_request);
-	free(call->sdp_response);
+	free(call->sdp_local);
+	free(call->sdp_remote);
 	osmo_timer_del(&call->invite_option_timer);
 	osmo_timer_del(&call->disconnect_timer);
 
@@ -602,8 +602,8 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 			sdp = sdp_replace_contact(sdp, call->sip_ep->public_ip);
 			LOGP(DSIP, LOGL_DEBUG, " -> Modify Contact line(s) of SDP:\n");
 		}
-		free(call->sdp_request);
-		call->sdp_request = strdup(sdp);
+		free(call->sdp_local);
+		call->sdp_local = strdup(sdp);
 		osmo_cc_debug_sdp(sdp);
 	} else
 		sdp = NULL;
@@ -643,8 +643,8 @@ static void send_progress_sdp(call_t *call, const char *sdp)
 		sdp = sdp_replace_contact(sdp, call->sip_ep->public_ip);
 		LOGP(DSIP, LOGL_DEBUG, " -> Modify Contact line(s) of SDP:\n");
 	}
-	free(call->sdp_response);
-	call->sdp_response = strdup(sdp);
+	free(call->sdp_local);
+	call->sdp_local = strdup(sdp);
 	osmo_cc_debug_sdp(sdp);
 
 	LOGP(DSIP, LOGL_INFO, "Sending INVITE response: %d %s (callref %d)\n", SIP_183_SESSION_PROGRESS, call->cc_callref);
@@ -708,7 +708,7 @@ static void setup_rsp(call_t *call, osmo_cc_msg_t *msg)
 	rc = osmo_cc_get_ie_sdp(msg, 0, sdp_buffer, sizeof(sdp_buffer));
 	if (rc < 0) {
 		LOGP(DSIP, LOGL_DEBUG, " -> No SDP, so we re-use the one we received earlier.\n");
-		sdp = call->sdp_response;
+		sdp = call->sdp_local;
 	} else
 		sdp = sdp_buffer;
 
@@ -717,10 +717,10 @@ static void setup_rsp(call_t *call, osmo_cc_msg_t *msg)
 			sdp = sdp_replace_contact(sdp, call->sip_ep->public_ip);
 			LOGP(DSIP, LOGL_DEBUG, " -> Modify Contact line(s) of SDP:\n");
 		}
-		/* Prevent use-after-free bug, by cloning sdp before freeing sdp_response. */
+		/* Prevent use-after-free bug, by cloning sdp before freeing sdp_local. */
 		sdp = strdup(sdp);
-		free(call->sdp_response);
-		call->sdp_response = (char*)sdp;
+		free(call->sdp_local);
+		call->sdp_local = (char*)sdp;
 		osmo_cc_debug_sdp(sdp);
 	} else
 		LOGP(DSIP, LOGL_INFO, "There was no SDP received during PROC/ALERT/PROGRESS/SETUP-RSP from Osmo-CC. The call will fail due to missing SDP. (callref %d)\n", call->cc_callref);
@@ -1318,11 +1318,11 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	call->sip_ep->invite_nonce[0] = '\0';
 
 	if (sip->sip_payload && sip->sip_payload->pl_data && sip->sip_payload->pl_len) {
-		free(call->sdp_request);
-		call->sdp_request = malloc(sip->sip_payload->pl_len + 1);
-		memcpy(call->sdp_request, sip->sip_payload->pl_data, sip->sip_payload->pl_len);
-		call->sdp_request[sip->sip_payload->pl_len] = '\0';
-		rtp_peer_nat(call->sip_ep, &call->sdp_request);
+		free(call->sdp_remote);
+		call->sdp_remote = malloc(sip->sip_payload->pl_len + 1);
+		memcpy(call->sdp_remote, sip->sip_payload->pl_data, sip->sip_payload->pl_len);
+		call->sdp_remote[sip->sip_payload->pl_len] = '\0';
+		rtp_peer_nat(call->sip_ep, &call->sdp_remote);
 	} else if (!reinvite) {
 		LOGP(DSIP, LOGL_DEBUG, " -> No SDP in message\n");
 		new_state(call, SIP_STATE_IN_INVITE);
@@ -1335,7 +1335,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 
 	/* handle re-invite */
 	if (call->state != SIP_STATE_IDLE) {
-		char *sdp = call->sdp_response;
+		char *sdp = call->sdp_local;
 		LOGP(DSIP, LOGL_INFO, "Sending RE-INVITE response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
 		nua_respond(call->nua_handle, SIP_200_OK,
 			NUTAG_MEDIA_ENABLE(0),
@@ -1357,9 +1357,9 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	osmo_cc_add_ie_calling_network(msg, OSMO_CC_NETWORK_SIP_NONE, "");
 	osmo_cc_add_ie_calling_interface(msg, call->sip_ep->name);
 
-	if (call->sdp_request) {
-		/* send SDP answer */
-		osmo_cc_add_ie_sdp(msg, call->sdp_request);
+	if (call->sdp_remote) {
+		/* send SDP offer from remote */
+		osmo_cc_add_ie_sdp(msg, call->sdp_remote);
 	}
 
 	/* caller information */
@@ -1479,13 +1479,13 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 	/* connect audio */
 	if (status == 180 || status == 183 || (status >= 200 && status <= 299)) {
 		if (sip->sip_payload && sip->sip_payload->pl_data && sip->sip_payload->pl_len) {
-			free(call->sdp_response);
-			call->sdp_response = malloc(sip->sip_payload->pl_len + 1);
-			memcpy(call->sdp_response, sip->sip_payload->pl_data, sip->sip_payload->pl_len);
-			call->sdp_response[sip->sip_payload->pl_len] = '\0';
-			rtp_peer_nat(call->sip_ep, &call->sdp_response);
-			osmo_cc_debug_sdp(call->sdp_response);
-		} else if (!call->sdp_response && status >= 200 && status <= 299) {
+			free(call->sdp_remote);
+			call->sdp_remote = malloc(sip->sip_payload->pl_len + 1);
+			memcpy(call->sdp_remote, sip->sip_payload->pl_data, sip->sip_payload->pl_len);
+			call->sdp_remote[sip->sip_payload->pl_len] = '\0';
+			rtp_peer_nat(call->sip_ep, &call->sdp_remote);
+			osmo_cc_debug_sdp(call->sdp_remote);
+		} else if (!call->sdp_remote && status >= 200 && status <= 299) {
 			LOGP(DSIP, LOGL_NOTICE, " -> No SDP in message\n");
 			release_and_destroy(call, 0, 400, 0, SIP_400_BAD_REQUEST);
 			return;
@@ -1535,12 +1535,12 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 		} else
 			msg = osmo_cc_new_msg(OSMO_CC_MSG_PROGRESS_IND);
 
-		if (call->sdp_response) {
+		if (call->sdp_remote) {
 			/* progress indicator */
 			osmo_cc_add_ie_progress(msg, OSMO_CC_CODING_ITU_T, OSMO_CC_LOCATION_BEYOND_INTERWORKING, OSMO_CC_PROGRESS_INBAND_INFO_AVAILABLE);
 
-			/* send SDP answer */
-			osmo_cc_add_ie_sdp(msg, call->sdp_response);
+			/* send SDP answer from remote */
+			osmo_cc_add_ie_sdp(msg, call->sdp_remote);
 		}
 
 		/* send message to osmo-cc */
@@ -1563,9 +1563,9 @@ static void call_r_invite(call_t *call, int status, char const *phrase, nua_hand
 		/* create osmo-cc message */
 		msg = osmo_cc_new_msg(OSMO_CC_MSG_SETUP_CNF);
 
-		if (call->sdp_response) {
-			/* send SDP answer */
-			osmo_cc_add_ie_sdp(msg, call->sdp_response);
+		if (call->sdp_remote) {
+			/* send SDP answer from remote */
+			osmo_cc_add_ie_sdp(msg, call->sdp_remote);
 		}
 
 		new_state(call, SIP_STATE_CONNECT);
