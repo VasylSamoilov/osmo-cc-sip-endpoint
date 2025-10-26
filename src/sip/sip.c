@@ -331,7 +331,7 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 		goto end;
 	}
 
-	if (!!strcmp(username, check_user)) {
+	if (check_user[0] && !!strcmp(username, check_user)) {
 		*auth_text = "Authorization Username Mismatch";
 		ret = 403;
 		goto end;
