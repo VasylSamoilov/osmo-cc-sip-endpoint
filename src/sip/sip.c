@@ -347,6 +347,12 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 		goto end;
 	}
 
+	if (!check_pass[0]) {
+		*auth_text = "Authorization Success (no credentials checked)";
+		ret = 200;
+		goto end;
+	}
+
 	/* perform hash */
 	snprintf(temp, sizeof(temp) - 1, "%s:%s:%s", check_user, realm, check_pass);
 	temp[sizeof(temp) - 1] = '\0';
