@@ -994,6 +994,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	char user_agent[256];
 	const char *auth_text = NULL;
 	char auth_str[256] = "";
+	bool register_successful;
 
 	LOGP(DSIP, LOGL_INFO, "Received REGISTER (registration)\n");
 
@@ -1076,6 +1077,15 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 		LOGP(DSIP, LOGL_DEBUG, " -> Expires: %d\n", (int)sip->sip_expires->ex_delta);
 
 	if (status == 200) {
+		/* Destroy old handle, if any and set new handle. */
+		if (sip_ep->register_handle) {
+			LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", sip_ep->register_handle);
+			nua_handle_destroy(sip_ep->register_handle);
+			sip_ep->register_handle = NULL;
+		}
+		sip_ep->register_handle = nh;
+		LOGP(DSIP, LOGL_DEBUG, "assigning nua_handle %p to inbound registration\n", sip_ep->register_handle);
+		register_successful = true;
 		my_strlcpy(sip_ep->remote_contact_user, contact_user, sizeof(sip_ep->remote_contact_user));
 		my_strlcpy(sip_ep->remote_contact_peer, contact_peer, sizeof(sip_ep->remote_contact_peer));
 		sip_ep->registered_user = sip_ep->remote_contact_user;
@@ -1090,15 +1100,21 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 			LOGP(DSIP, LOGL_DEBUG, "Starting expire timer with extra 10 seconds: %d seconds\n", (int)sip->sip_expires->ex_delta + 10);
 			osmo_timer_schedule(&sip_ep->register_expire_timer, sip->sip_expires->ex_delta + 10,0);
 		}
+		/* start option timer */
+		if (sip_ep->register_options_interval) {
+			LOGP(DSIP, LOGL_DEBUG, "Register ok, scheduling option timer with %d seconds\n", sip_ep->register_options_interval);
+			osmo_timer_schedule(&sip_ep->register_option_timer, sip_ep->register_options_interval,0);
+		}
 	}
 
 	LOGP(DSIP, LOGL_INFO, "Sending REGISTER response: %d %s (registration)\n", status, auth_text);
 
 	nua_respond(nh, status, auth_text, SIPTAG_CONTACT(sip->sip_contact), NUTAG_WITH_THIS_MSG(data->e_msg), TAG_IF(auth_str[0], SIPTAG_WWW_AUTHENTICATE_STR(auth_str)), TAG_END());
 	nua_destroy_event(saved);
-//	LOGP(DSIP, LOGL_DEBUG, "nua_handle %p (register)\n", nh);
-	LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", nh);
-	nua_handle_destroy(nh);
+	if (!register_successful) {
+		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", nh);
+		nua_handle_destroy(nh);
+	}
 
 	if (sip_ep->block_failure && status == 403)
 		block_address(sip_ep->block_failure, src_addr, "failed authentication");
@@ -1347,7 +1363,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 
 
 	/* apply handle */
-	LOGP(DSIP, LOGL_DEBUG, "new nua_handle %p\n", nh);
+	LOGP(DSIP, LOGL_DEBUG, "assigning new nua_handle %p (invite)\n", nh);
 	call->nua_handle = nh;
 
 	/* create osmo-cc message */
@@ -2032,7 +2048,7 @@ static void register_retry_timeout(void *data)
 	if (sip_ep->register_handle) {
 		/* stop option timer */
 		osmo_timer_del(&sip_ep->register_option_timer);
-		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p\n", sip_ep->register_handle);
+		LOGP(DSIP, LOGL_DEBUG, "destroying nua_handle %p (register)\n", sip_ep->register_handle);
 		nua_handle_destroy(sip_ep->register_handle);
 		sip_ep->register_handle = NULL;
 	}
@@ -2054,6 +2070,11 @@ static void register_option_timeout(void *data)
 	sip_endpoint_t *sip_ep = data;
 
 	LOGP(DSIP, LOGL_DEBUG, "register options timer fired\n");
+
+	if (!sip_ep->register_handle) {
+		LOGP(DSIP, LOGL_NOTICE, "Cannot send OPTIONS (registration), because there is no register (nua) handle.\n");
+		return;
+	}
 
 	LOGP(DSIP, LOGL_INFO, "Sending OPTIONS (registration)\n");
 
@@ -2299,7 +2320,7 @@ static void sip_handle_register(sip_endpoint_t *sip_ep)
 			sip_ep->register_state = REGISTER_STATE_FAILED;
 			break;
 		}
-		LOGP(DSIP, LOGL_DEBUG, "new nua_handle %p (register)\n", sip_ep->register_handle);
+		LOGP(DSIP, LOGL_DEBUG, "assigning new nua_handle to %p outbound registration (register)\n", sip_ep->register_handle);
 
 		snprintf(from, sizeof(from), "sip:%s@%s", sip_ep->register_user, sip_ep->register_peer);
 		LOGP(DSIP, LOGL_DEBUG, " -> From = %s\n", from);
