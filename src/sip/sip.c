@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
+#include "../safestring.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <osmocom/core/select.h>
@@ -152,11 +153,11 @@ static const char *sdp_replace_contact(const char *input, const char *address)
 
 		if (!strncmp(line, "c=IN ", 5)) {
 			/* replace address */
-			sprintf(line, "c=IN %s %s", type, address);
+			snprintf(line, sizeof(line), "c=IN %s %s", type, address);
 		} else if (!strncmp(line, "o=", 2)) {
 			/* replace address */
 			if ((p = strstr(line, " IN IP")))
-				sprintf(p, " IN %s %s", type, address);
+				snprintf(p, sizeof(line) - (p - line), " IN %s %s", type, address);
 		}
 		/* new length */
 		l = strlen(line);
@@ -233,8 +234,7 @@ static int authenticate(sip_endpoint_t *sip_ep, nua_handle_t *nh, sip_t const *s
 		return -1;
 	}
 
-	snprintf(authentication, sizeof(authentication) - 1, "%s:%s:%s:%s", scheme, realm, sip_ep->auth_user, sip_ep->auth_password);
-	authentication[sizeof(authentication) - 1] = '\0';
+	snprintf(authentication, sizeof(authentication), "%s:%s:%s:%s", scheme, realm, sip_ep->auth_user, sip_ep->auth_password);
 	LOGP(DSIP, LOGL_DEBUG, "auth: '%s'\n", authentication);
 
 	nua_authenticate(nh, /*SIPTAG_EXPIRES_STR("3600"),*/ NUTAG_AUTH(authentication), TAG_END());
@@ -354,16 +354,14 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 	}
 
 	/* perform hash */
-	snprintf(temp, sizeof(temp) - 1, "%s:%s:%s", check_user, realm, check_pass);
-	temp[sizeof(temp) - 1] = '\0';
+	snprintf(temp, sizeof(temp), "%s:%s:%s", check_user, realm, check_pass);
 	LOGP(DSIP, LOGL_DEBUG, "First hash: %s\n", temp);
 	su_md5_init(&md5_ctx);
 	su_md5_strupdate(&md5_ctx, temp);
 	su_md5_hexdigest(&md5_ctx, first_digest);
 	su_md5_deinit(&md5_ctx);
 
-	snprintf(temp, sizeof(temp) - 1, "%s:%s", regstr, uri);
-	temp[sizeof(temp) - 1] = '\0';
+	snprintf(temp, sizeof(temp), "%s:%s", regstr, uri);
 	LOGP(DSIP, LOGL_DEBUG, "Second hash: %s\n", temp);
 	su_md5_init(&md5_ctx);
 	su_md5_strupdate(&md5_ctx, temp);
@@ -371,10 +369,9 @@ static int check_authorization(sip_authorization_t const *authorization, const c
 	su_md5_deinit(&md5_ctx);
 
 	if (nc && cnonce && qop)
-		snprintf(temp, sizeof(temp) - 1, "%s:%s:%s:%s:%s:%s", first_digest, nonce, nc, cnonce, qop, second_digest);
+		snprintf(temp, sizeof(temp), "%s:%s:%s:%s:%s:%s", first_digest, nonce, nc, cnonce, qop, second_digest);
 	else
-		snprintf(temp, sizeof(temp) - 1, "%s:%s:%s", first_digest, nonce, second_digest);
-	temp[sizeof(temp) - 1] = '\0';
+		snprintf(temp, sizeof(temp), "%s:%s:%s", first_digest, nonce, second_digest);
 	LOGP(DSIP, LOGL_DEBUG, "Third hash: %s\n", temp);
 	su_md5_init(&md5_ctx);
 	su_md5_strupdate(&md5_ctx, temp);
@@ -416,10 +413,10 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 	osmo_timer_del(&call->disconnect_timer);
 
 	if (isdn_cause) {
-		sprintf(isdn_cause_str, "Q.850;cause=%d;text=\"%s\"", isdn_cause, "");
+		snprintf(isdn_cause_str, sizeof(isdn_cause_str), "Q.850;cause=%d;text=\"%s\"", isdn_cause, "");
 	}
 	if (sip_cause) {
-		sprintf(sip_cause_str, "SIP;cause=%d;text=\"%s\"", sip_cause, "");
+		snprintf(sip_cause_str, sizeof(sip_cause_str), "SIP;cause=%d;text=\"%s\"", sip_cause, "");
 	}
 
 	if (cc_callref && (cc_isdn_cause || cc_sip_cause)) {
@@ -478,7 +475,7 @@ static void release_and_destroy(call_t *call, uint8_t cc_isdn_cause, uint16_t cc
 	call_destroy(call);
 }
 
-static const char *create_contact(sip_endpoint_t *sip_ep, char *contact, const char *user)
+static const char *create_contact(sip_endpoint_t *sip_ep, char *contact, size_t contact_size, const char *user)
 {
 	const char *peer, *p;
 
@@ -488,17 +485,17 @@ static const char *create_contact(sip_endpoint_t *sip_ep, char *contact, const c
 	else
 		peer = sip_ep->local_peer;
 	if (user)
-		sprintf(contact, "sip:%s@%s", user, peer);
+		snprintf(contact, contact_size, "sip:%s@%s", user, peer);
 	else
-		sprintf(contact, "sip:%s", peer);
+		snprintf(contact, contact_size, "sip:%s", peer);
 	/* if port is not set (maybe public IP), get it from local_peer */
 	if (!strchr(peer, ':')) {
 		/* append port of local peer or use 5060, if not exits */
 		p = osmo_cc_port_of_address(sip_ep->local_peer);
 		if (!p)
 			p = "5060";
-		strcat(contact, ":");
-		strcat(contact, p);
+		my_strlcat(contact, ":", contact_size);
+		my_strlcat(contact, p, contact_size);
 	}
 	LOGP(DSIP, LOGL_DEBUG, " -> Contact = %s\n", contact);
 
@@ -562,7 +559,7 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	LOGP(DSIP, LOGL_DEBUG, " -> From = %s\n", from);
 
 	/* contact information */
-	create_contact(call->sip_ep, call->local_contact, user);
+	create_contact(call->sip_ep, call->local_contact, sizeof(call->local_contact), user);
 
 	/* dialing information */
 	rc = osmo_cc_get_ie_called(msg, 0, &type, &plan, dialing, sizeof(dialing));
@@ -577,15 +574,15 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		user = call->sip_ep->registered_user;
 	peer = call->sip_ep->remote_peer;
 	if (user) {
-		sprintf(to, "sip:%s@%s", user, peer);
+		snprintf(to, sizeof(to), "sip:%s@%s", user, peer);
 	} else
-		sprintf(to, "sip:%s", peer);
+		snprintf(to, sizeof(to), "sip:%s", peer);
 	LOGP(DSIP, LOGL_DEBUG, " -> To = %s\n", to);
 
 	/* asserted id */
 	if (call->sip_ep->asserted_id) {
-		sprintf(asserted_id, "sip:%s@%s", call->sip_ep->asserted_id, call->sip_ep->local_peer);
-		sprintf(asserted_msg, "P-Asserted-Identity: <%s>", asserted_id);
+		snprintf(asserted_id, sizeof(asserted_id), "sip:%s@%s", call->sip_ep->asserted_id, call->sip_ep->local_peer);
+		snprintf(asserted_msg, sizeof(asserted_msg), "P-Asserted-Identity: <%s>", asserted_id);
 		LOGP(DSIP, LOGL_DEBUG, " -> Asserted ID = %s\n", asserted_id);
 	}
 
@@ -769,7 +766,7 @@ static void info_req(call_t *call, osmo_cc_msg_t *msg)
 	rc = osmo_cc_get_ie_dtmf(msg, 0, &duration_ms, &pause_ms, &dtmf_mode, digits, sizeof(digits));
 	if (rc >= 0 && digits[0]) {
 		/* prepare DTMF info payload */
-		sprintf(dtmf_str, "Signal=%c\r\nDuration=%d\r\n", digits[0], duration_ms);
+		snprintf(dtmf_str, sizeof(dtmf_str), "Signal=%c\r\nDuration=%d\r\n", digits[0], duration_ms);
 
 		LOGP(DSIP, LOGL_INFO, "Sending INFO (callref %d)\n", call->cc_callref);
 
@@ -979,7 +976,7 @@ static void block_address(const char *block_failure, const char *src_addr, const
 {
 	char command[256];
 
-	sprintf(command, block_failure, src_addr);
+	snprintf(command, sizeof(command), block_failure, src_addr);
 	LOGP(DSIP, LOGL_NOTICE, "Blocking due to %s: \"%s\"\n", why, command);
 
 	system(command);
@@ -1014,32 +1011,30 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	}
 
 	if (sip->sip_contact->m_url->url_user)
-		strcpy(contact_user, sip->sip_contact->m_url->url_user);
+		my_strlcpy(contact_user, sip->sip_contact->m_url->url_user, sizeof(contact_user));
 	if (sip_ep->remote_nat_sip) {
 		switch (addrinfo->ai_addr->sa_family) {
 		case AF_INET:
-			sprintf(contact_peer, "%s:%d", src_addr, ntohs(((struct sockaddr_in *) addrinfo->ai_addr)->sin_port));
+			snprintf(contact_peer, sizeof(contact_peer), "%s:%d", src_addr, ntohs(((struct sockaddr_in *) addrinfo->ai_addr)->sin_port));
 			break;
 		case AF_INET6:
-			sprintf(contact_peer, "[%s]:%d", src_addr, ntohs(((struct sockaddr_in6 *) addrinfo->ai_addr)->sin6_port));
+			snprintf(contact_peer, sizeof(contact_peer), "[%s]:%d", src_addr, ntohs(((struct sockaddr_in6 *) addrinfo->ai_addr)->sin6_port));
 			break;
 		}
 		LOGP(DSIP, LOGL_DEBUG, " -> contact %s@%s (given by source address)\n", contact_user, contact_peer);
 	} else {
 		if (sip->sip_contact->m_url->url_host) {
-			// FIXME: unstable/might not work with IPv6
-			strcpy(contact_peer, sip->sip_contact->m_url->url_host);
+			my_strlcpy(contact_peer, sip->sip_contact->m_url->url_host, sizeof(contact_peer));
 			if (sip->sip_contact->m_url->url_port && sip->sip_contact->m_url->url_port[0]) {
-				strcat(contact_peer, ":");
-				strcat(contact_peer, sip->sip_contact->m_url->url_port);
+				my_strlcat(contact_peer, ":", sizeof(contact_peer));
+				my_strlcat(contact_peer, sip->sip_contact->m_url->url_port, sizeof(contact_peer));
 			}
 		}
 		LOGP(DSIP, LOGL_DEBUG, " -> contact %s@%s (given by remote)\n", contact_user, contact_peer);
 	}
 
 	if (sip->sip_user_agent && sip->sip_user_agent->g_string) {
-		strncpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
-		user_agent[sizeof(user_agent) - 1] = '\0';
+		my_strlcpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
 		LOGP(DSIP, LOGL_DEBUG, " -> User Agent \"%s\"\n", user_agent);
 	}
 
@@ -1070,7 +1065,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 		if (status == 401) {
 			if (!sip_ep->register_nonce[0])
 				generate_nonce(sip_ep->register_nonce);
-			sprintf(auth_str, "Digest realm=\"%s\", nonce=\"%s\", algorithm=MD5, qop=\"auth\"", sip_ep->auth_realm, sip_ep->register_nonce);
+			snprintf(auth_str, sizeof(auth_str), "Digest realm=\"%s\", nonce=\"%s\", algorithm=MD5, qop=\"auth\"", sip_ep->auth_realm, sip_ep->register_nonce);
 		}
 	} else {
 		status = 200;
@@ -1081,8 +1076,8 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 		LOGP(DSIP, LOGL_DEBUG, " -> Expires: %d\n", (int)sip->sip_expires->ex_delta);
 
 	if (status == 200) {
-		strcpy(sip_ep->remote_contact_user, contact_user);
-		strcpy(sip_ep->remote_contact_peer, contact_peer);
+		my_strlcpy(sip_ep->remote_contact_user, contact_user, sizeof(sip_ep->remote_contact_user));
+		my_strlcpy(sip_ep->remote_contact_peer, contact_peer, sizeof(sip_ep->remote_contact_peer));
 		sip_ep->registered_user = sip_ep->remote_contact_user;
 		sip_ep->remote_peer = sip_ep->remote_contact_peer;
 		sip_ep->register_nonce[0] = '\0';
@@ -1204,13 +1199,13 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	uint8_t bearer_coding_val = OSMO_CC_CODING_ITU_T, bearer_cap_val = OSMO_CC_CAPABILITY_SPEECH, bearer_mode_val = OSMO_CC_MODE_CIRCUIT;
 	char from_name_unquoted[256] = "";
 	sip_authorization_t const *authorization;
-	char src_addr[256];
 	char user_agent[256] = "";
 	const char *auth_text = NULL;
 	char auth_str[256] = "";
 	osmo_cc_msg_t *msg;
 	int status;
 	bool reinvite = false;
+	char src_addr[256] = "";
 
 	if (sip->sip_from) {
 		if (sip->sip_from->a_url->url_user)
@@ -1249,7 +1244,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 		if (status == 407) {
 			if (!call->sip_ep->invite_nonce[0])
 				generate_nonce(call->sip_ep->invite_nonce);
-			sprintf(auth_str, "Digest realm=\"%s\", nonce=\"%s\", algorithm=MD5, qop=\"auth\"", call->sip_ep->auth_realm, call->sip_ep->invite_nonce);
+			snprintf(auth_str, sizeof(auth_str), "Digest realm=\"%s\", nonce=\"%s\", algorithm=MD5, qop=\"auth\"", call->sip_ep->auth_realm, call->sip_ep->invite_nonce);
 		}
 	} else {
 		status = 200;
@@ -1257,8 +1252,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	}
 
 	if (sip->sip_user_agent && sip->sip_user_agent->g_string) {
-		strncpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
-		user_agent[sizeof(user_agent) - 1] = '\0';
+		my_strlcpy(user_agent, sip->sip_user_agent->g_string, sizeof(user_agent));
 		LOGP(DSIP, LOGL_DEBUG, " -> User Agent \"%s\"\n", user_agent);
 	}
 
@@ -1337,7 +1331,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 	}
 
 	/* store contact information for responses */
-	create_contact(call->sip_ep, call->local_contact, NULL);
+	create_contact(call->sip_ep, call->local_contact, sizeof(call->local_contact), NULL);
 
 	/* handle re-invite */
 	if (call->state != SIP_STATE_IDLE) {
@@ -1377,8 +1371,7 @@ static void call_i_invite(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t cons
 			/* remove quotes */
 			if (from_name[0] == '"') {
 				/* skip leading quote */
-				strncpy(from_name_unquoted, from_name + 1, sizeof(from_name_unquoted) - 1);
-				from_name_unquoted[sizeof(from_name_unquoted) - 1] = 0;
+				my_strlcpy(from_name_unquoted, from_name + 1, sizeof(from_name_unquoted));
 				/* trailing quote */
 				from_name_unquoted[strlen(from_name_unquoted) - 1] = 0;
 				if (from_name_unquoted[0])
@@ -1762,7 +1755,7 @@ static void call_i_cancel(call_t *call, nua_handle_t *nh, sip_t const *sip)
 	sip_reason_t *reason;
 	uint8_t isdn_cause = 0;
 	uint16_t sip_cause = 0;
-	char sip_cause_text[32] = {0};
+	char sip_cause_text[32] = "";
 	osmo_cc_msg_t *msg;
 
 	LOGP(DSIP, LOGL_INFO, "Received CANCEL (callref %d)\n", call->cc_callref);
@@ -1777,7 +1770,7 @@ static void call_i_cancel(call_t *call, nua_handle_t *nh, sip_t const *sip)
 		if (!sip_cause && !strcasecmp(sip->sip_reason->re_protocol, "SIP") && sip->sip_reason->re_cause) {
 			sip_cause = atoi(sip->sip_reason->re_cause);
 			if (sip->sip_reason->re_text)
-				strncpy(sip_cause_text, sip->sip_reason->re_text, sizeof(sip_cause_text) - 1);
+				my_strlcpy(sip_cause_text, sip->sip_reason->re_text, sizeof(sip_cause_text));
 			LOGP(DSIP, LOGL_INFO, " -> SIP cause: %d (%s)\n", sip_cause, sip_cause_text);
 		}
 	}
@@ -1993,7 +1986,7 @@ static void stun_bind_cb(stun_discovery_magic_t *magic, stun_handle_t __attribut
 		LOGP(DSIP, LOGL_DEBUG, " -> Public IP = %s\n", public_ip);
 		/* only if IP changed and only if we do register */
 		if (!!strcmp(sip_ep->public_ip, public_ip)) {
-			strcpy(sip_ep->public_ip, public_ip);
+			my_strlcpy(sip_ep->public_ip, public_ip, sizeof(sip_ep->public_ip));
 			if (sip_ep->register_state)
 				sip_ep->register_state = REGISTER_STATE_UNREGISTERED;
 		}
@@ -2112,7 +2105,7 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 	sip_ep->match_to_host = match_to_host;
 
 	if (public_ip)
-		strncpy(sip_ep->public_ip, public_ip, sizeof(sip_ep->public_ip) - 1);
+		my_strlcpy(sip_ep->public_ip, public_ip, sizeof(sip_ep->public_ip));
 	sip_ep->stun_server = stun_server;
 
 	sip_ep->register_interval = register_interval;
@@ -2133,10 +2126,10 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 		goto error;
 	}
 
-	sprintf(local, "sip:%s",sip_ep->local_peer);
+	snprintf(local, sizeof(local), "sip:%s",sip_ep->local_peer);
 	p = osmo_cc_port_of_address(sip_ep->local_peer);
 	if (!p)
-		strcat(local, ":5060");
+		my_strlcat(local, ":5060", sizeof(local));
 	sip_ep->nua = nua_create(sip_ep->su_root, sip_message, sip_ep, NUTAG_URL(local), TAG_END());
 	if (!sip_ep->nua) {
 		LOGP(DSIP, LOGL_ERROR, "Failed to create SIP stack object\n");
@@ -2308,16 +2301,16 @@ static void sip_handle_register(sip_endpoint_t *sip_ep)
 		}
 		LOGP(DSIP, LOGL_DEBUG, "new nua_handle %p (register)\n", sip_ep->register_handle);
 
-		sprintf(from, "sip:%s@%s", sip_ep->register_user, sip_ep->register_peer);
+		snprintf(from, sizeof(from), "sip:%s@%s", sip_ep->register_user, sip_ep->register_peer);
 		LOGP(DSIP, LOGL_DEBUG, " -> From = %s\n", from);
-		sprintf(to, "sip:%s@%s", sip_ep->register_user, sip_ep->register_peer);
+		snprintf(to, sizeof(to), "sip:%s@%s", sip_ep->register_user, sip_ep->register_peer);
 		LOGP(DSIP, LOGL_DEBUG, " -> To = %s\n", to);
 
 		/* use public_ip if set, otherwise use local_peer */
-		create_contact(sip_ep, sip_ep->local_contact, sip_ep->register_user);
+		create_contact(sip_ep, sip_ep->local_contact, sizeof(sip_ep->local_contact), sip_ep->register_user);
 
 		if (sip_ep->register_interval) {
-			sprintf(expires, "%d", sip_ep->register_interval + 60);
+			snprintf(expires, sizeof(expires), "%d", sip_ep->register_interval + 60);
 			LOGP(DSIP, LOGL_DEBUG, " -> Expires = %s\n", expires);
 		}
 

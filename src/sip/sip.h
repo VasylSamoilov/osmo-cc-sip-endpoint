@@ -94,8 +94,8 @@ typedef struct sip_endpoint {
 	char		local_contact[1024];
 	char		remote_contact_user[256];
 	char		remote_contact_peer[256];
-	char		register_nonce[64];
-	char		invite_nonce[64];
+	char		register_nonce[33]; /* 128 bit */
+	char		invite_nonce[33]; /* 128 bit */
 	enum reg_state	register_state;
 	enum stun_state	stun_state;
 
