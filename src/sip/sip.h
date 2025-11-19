@@ -53,6 +53,7 @@ typedef struct sip_endpoint {
 	const char	*remote_user;
 	const char	*registered_user;
 	const char	*remote_peer;
+	const char	*registered_params;
 	const char	*asserted_id;
 	int		local_register;
 	int		remote_register;
@@ -94,6 +95,7 @@ typedef struct sip_endpoint {
 	char		local_contact[1024];
 	char		remote_contact_user[256];
 	char		remote_contact_peer[256];
+	char		remote_contact_params[256];
 	char		register_nonce[33]; /* 128 bit */
 	char		invite_nonce[33]; /* 128 bit */
 	enum reg_state	register_state;

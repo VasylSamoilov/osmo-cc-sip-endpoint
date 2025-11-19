@@ -574,9 +574,14 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 		user = call->sip_ep->registered_user;
 	peer = call->sip_ep->remote_peer;
 	if (user) {
-		snprintf(to, sizeof(to), "sip:%s@%s", user, peer);
+		snprintf(to, sizeof(to), "<sip:%s@%s", user, peer);
 	} else
-		snprintf(to, sizeof(to), "sip:%s", peer);
+		snprintf(to, sizeof(to), "<sip:%s", peer);
+	if (call->sip_ep->registered_params && call->sip_ep->registered_params[0]) {
+		my_strlcat(to, ";", sizeof(to));
+		my_strlcat(to, call->sip_ep->registered_params, sizeof(to));
+	}
+	my_strlcat(to, ">", sizeof(to));
 	LOGP(DSIP, LOGL_DEBUG, " -> To = %s\n", to);
 
 	/* asserted id */
@@ -990,7 +995,7 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 	su_addrinfo_t *addrinfo = msg_addrinfo(data->e_msg);
 	sip_authorization_t const *authorization;
 	char src_addr[256];
-	char contact_user[256] = "", contact_peer[512] = "";
+	char contact_user[256] = "", contact_peer[512] = "",  contact_params[256] = "";
 	char user_agent[256];
 	const char *auth_text = NULL;
 	char auth_str[256] = "";
@@ -1013,6 +1018,8 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 
 	if (sip->sip_contact->m_url->url_user)
 		my_strlcpy(contact_user, sip->sip_contact->m_url->url_user, sizeof(contact_user));
+	if (sip->sip_contact->m_url->url_params)
+		my_strlcpy(contact_params, sip->sip_contact->m_url->url_params, sizeof(contact_params));
 	if (sip_ep->remote_nat_sip) {
 		switch (addrinfo->ai_addr->sa_family) {
 		case AF_INET:
@@ -1088,8 +1095,10 @@ static void ep_i_register(sip_endpoint_t *sip_ep, int status, nua_t *nua, nua_ha
 		register_successful = true;
 		my_strlcpy(sip_ep->remote_contact_user, contact_user, sizeof(sip_ep->remote_contact_user));
 		my_strlcpy(sip_ep->remote_contact_peer, contact_peer, sizeof(sip_ep->remote_contact_peer));
+		my_strlcpy(sip_ep->remote_contact_params, contact_params, sizeof(sip_ep->remote_contact_params));
 		sip_ep->registered_user = sip_ep->remote_contact_user;
 		sip_ep->remote_peer = sip_ep->remote_contact_peer;
+		sip_ep->registered_params = sip_ep->remote_contact_params;
 		sip_ep->register_nonce[0] = '\0';
 		if (sip->sip_expires && sip->sip_expires->ex_delta == 0) {
 			LOGP(DSIP, LOGL_INFO, "This in an unregister session.\n");
