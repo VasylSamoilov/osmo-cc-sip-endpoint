@@ -400,6 +400,19 @@ end:
 	return ret;
 }
 
+static int match_prefixes(int prefixes, const char **prefix, const char *dialing)
+{
+	int i;
+
+	for (i = 0; i < prefixes; i++) {
+		/* One match and we are done. */
+		if (!strncmp(dialing, prefix[i], strlen(prefix[i])))
+			return 1;
+	}
+
+	return 0;
+}
+
 /* this will release CC, if cc_isdn_cause or cc_sip_cause is set, and if CC is not yet released
  * also this will release SIP, if isdn_cause or sip_cause is set, and if SIP is not yet released
  * if no CANCEL / BYE is sent, call instance is released
@@ -573,6 +586,12 @@ static void setup_req(call_t *call, osmo_cc_msg_t *msg)
 	else if (call->sip_ep->registered_user)
 		user = call->sip_ep->registered_user;
 	peer = call->sip_ep->remote_peer;
+	if (call->sip_ep->prefixes && user && !match_prefixes(call->sip_ep->prefixes, call->sip_ep->prefix, user)) {
+		LOGP(DSIP, LOGL_NOTICE, "The call has been rejected, because no prefix matches.\n");
+		release_and_destroy(call, OSMO_CC_ISDN_CAUSE_CALL_REJECTED, 0, 0, 0, NULL);
+		return;
+	}
+
 	if (user) {
 		snprintf(to, sizeof(to), "<sip:%s@%s", user, peer);
 	} else
@@ -2091,7 +2110,7 @@ static void register_option_timeout(void *data)
 		TAG_END());
 }
 
-sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, int disconnect_timeout, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int register_options_interval, int call_options_interval, int stun_interval, int expires, const char *block_failure, const char *match_from_host, const char *match_to_host)
+sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_user_agent, int send_no_ringing_after_progress, int receive_no_ringing_after_progress, int disconnect_timeout, const char *name, const char *local_user, const char *local_peer, const char *local_peer_name, const char *remote_user, const char *remote_peer, const char *asserted_id, int local_register, int remote_register, int remote_nat_sip, int remote_nat_rtp, const char *register_user, const char *register_peer, int authenticate_local, int authenticate_remote, const char *auth_user, const char *auth_password, const char *auth_realm, const char *public_ip, const char *stun_server, int register_interval, int register_options_interval, int call_options_interval, int stun_interval, int expires, const char *block_failure, const char *match_from_host, const char *match_to_host, int prefixes, const char **prefix)
 {
 	sip_endpoint_t *sip_ep;
 	char local[256];
@@ -2133,6 +2152,9 @@ sip_endpoint_t *sip_endpoint_create(const char *user_agent, const char *remote_u
 	sip_ep->remote_user_agent = remote_user_agent;
 	sip_ep->match_from_host = match_from_host;
 	sip_ep->match_to_host = match_to_host;
+
+	sip_ep->prefixes = prefixes;
+	sip_ep->prefix = prefix;
 
 	if (public_ip)
 		my_strlcpy(sip_ep->public_ip, public_ip, sizeof(sip_ep->public_ip));
