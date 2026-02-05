@@ -787,27 +787,64 @@ static void info_req(call_t *call, osmo_cc_msg_t *msg)
 	char dtmf_str[256];
 	int rc;
 
+	LOGP(DSIP, LOGL_NOTICE, "SIP-INFO-REQ: received from tacs/amps side (callref=%d)\n", call->cc_callref);
+
 	rc = osmo_cc_get_ie_dtmf(msg, 0, &duration_ms, &pause_ms, &dtmf_mode, digits, sizeof(digits));
 	if (rc >= 0 && digits[0]) {
-		/* prepare DTMF info payload */
+		LOGP(DSIP, LOGL_NOTICE, "SIP-INFO-REQ: DTMF '%s' -> SIP INFO (callref=%d)\n",
+		     digits, call->cc_callref);
+		/* SIP INFO method for DTMF (RFC 2976, application/dtmf-relay) */
 		snprintf(dtmf_str, sizeof(dtmf_str), "Signal=%c\r\nDuration=%d\r\n", digits[0], duration_ms);
 
-		LOGP(DSIP, LOGL_INFO, "Sending INFO (callref %d)\n", call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Sending SIP INFO DTMF '%c' (duration=%dms, callref=%d)\n",
+		     digits[0], duration_ms, call->cc_callref);
 
-		LOGP(DSIP, LOGL_DEBUG, " -> DTMF digit %c\n", digits[0]);
-
-		/* start invite to handle DTMF */
 		nua_info(call->nua_handle,
 			NUTAG_MEDIA_ENABLE(0),
 			SIPTAG_CONTENT_TYPE_STR("application/dtmf-relay"),
 			SIPTAG_PAYLOAD_STR(dtmf_str), TAG_END());
+	} else {
+		LOGP(DSIP, LOGL_NOTICE, "SIP-INFO-REQ: no DTMF IE found (callref=%d)\n", call->cc_callref);
 	}
 	
 }
 
-static void notify_req(void)
+/* Send hookflash via SIP INFO using application/dtmf-relay with Signal=!
+ * This format is compatible with Asterisk/FreeSWITCH PBX systems.
+ * See RFC 2976 (SIP INFO method) and draft-location-sipinfo-dtmf for DTMF relay format. */
+static void notify_req(call_t *call, osmo_cc_msg_t *msg)
 {
-	LOGP(DSIP, LOGL_NOTICE, "CC-NOTIFY-REQUEST not supported!\n");
+	uint8_t notify;
+	int rc;
+
+	rc = osmo_cc_get_ie_notify(msg, 0, &notify);
+	if (rc < 0)
+		return;
+
+	/* Hookflash signaled as Signal=! in application/dtmf-relay body */
+	switch (notify) {
+	case OSMO_CC_NOTIFY_USER_SUSPENDED:
+	case OSMO_CC_NOTIFY_REMOTE_HOLD:
+		LOGP(DSIP, LOGL_INFO, "Sending SIP INFO hookflash Signal=! (hold) (callref=%d)\n", call->cc_callref);
+		nua_info(call->nua_handle,
+			NUTAG_MEDIA_ENABLE(0),
+			SIPTAG_CONTENT_TYPE_STR("application/dtmf-relay"),
+			SIPTAG_PAYLOAD_STR("Signal=!\r\nDuration=400\r\n"),
+			TAG_END());
+		break;
+	case OSMO_CC_NOTIFY_USER_RESUMED:
+	case OSMO_CC_NOTIFY_REMOTE_RETRIEVAL:
+		LOGP(DSIP, LOGL_INFO, "Sending SIP INFO hookflash Signal=! (retrieve) (callref=%d)\n", call->cc_callref);
+		nua_info(call->nua_handle,
+			NUTAG_MEDIA_ENABLE(0),
+			SIPTAG_CONTENT_TYPE_STR("application/dtmf-relay"),
+			SIPTAG_PAYLOAD_STR("Signal=!\r\nDuration=400\r\n"),
+			TAG_END());
+		break;
+	default:
+		LOGP(DSIP, LOGL_DEBUG, "Unhandled notify type: 0x%02x (callref=%d)\n", notify, call->cc_callref);
+		break;
+	}
 }
 
 static void rej_req(call_t *call, osmo_cc_msg_t *msg)
@@ -970,7 +1007,8 @@ void cc_message(osmo_cc_endpoint_t *ep, uint32_t callref, osmo_cc_msg_t *msg)
 	case OSMO_CC_MSG_NOTIFY_REQ: /* display and notifications */
 		if (call->state != SIP_STATE_CONNECT)
 			break;
-		notify_req();
+		/* send hookflash via SIP INFO (flash from mobile) */
+		notify_req(call, msg);
 		break;
 
 	case OSMO_CC_MSG_REJ_REQ: /* call has been rejected */
@@ -1688,14 +1726,18 @@ static void call_i_info(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const 
 {
 	char digit = '\0';
 	osmo_cc_msg_t *msg;
+	const char *from_uri = "unknown";
 
 	nua_saved_event_t saved[1];
 	nua_save_event(nua, saved);
 	nua_event_data_t const *data = nua_event_data(saved);
 
-	LOGP(DSIP, LOGL_INFO, "Received INFO (callref %d)\n", call->cc_callref);
+	if (sip && sip->sip_from && sip->sip_from->a_url->url_user)
+		from_uri = sip->sip_from->a_url->url_user;
 
-	// code stolen from freeswitch....
+	LOGP(DSIP, LOGL_NOTICE, "SIP-I-INFO: Received SIP INFO (from=%s, callref=%d)\n",
+	     from_uri, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Received INFO (callref %d)\n", call->cc_callref);
 
 	if (sip && sip->sip_content_type && sip->sip_content_type->c_type && sip->sip_content_type->c_subtype && sip->sip_payload && sip->sip_payload->pl_data) {
 		if (!strncasecmp(sip->sip_content_type->c_type, "application", 11) && !strcasecmp(sip->sip_content_type->c_subtype, "dtmf-relay")) {
@@ -1709,7 +1751,15 @@ static void call_i_info(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const 
 				while (*signal_ptr && *signal_ptr == ' ')
 					signal_ptr++;
 
-				if (*signal_ptr
+				/* Handle hookflash (Signal=!) per application/dtmf-relay convention */
+				if (*signal_ptr == '!') {
+					LOGP(DSIP, LOGL_NOTICE, "SIP-I-INFO: Hookflash (Signal=!) -> NOTIFY_IND (callref=%d)\n",
+					     call->cc_callref);
+					LOGP(DSIP, LOGL_INFO, "Received SIP INFO flash (Signal=!) (callref=%d)\n", call->cc_callref);
+					msg = osmo_cc_new_msg(OSMO_CC_MSG_NOTIFY_IND);
+					osmo_cc_add_ie_notify(msg, OSMO_CC_NOTIFY_REMOTE_HOLD);
+					osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
+				} else if (*signal_ptr
 					&& (*signal_ptr == '*' || *signal_ptr == '#' || *signal_ptr == 'A' || *signal_ptr == 'B' || *signal_ptr == 'C'
 						|| *signal_ptr == 'D')) {
 					digit = *signal_ptr;
@@ -1722,10 +1772,20 @@ static void call_i_info(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const 
 		} else if (!strncasecmp(sip->sip_content_type->c_type, "application", 11) && !strcasecmp(sip->sip_content_type->c_subtype, "dtmf")) {
 			int tmp = atoi(sip->sip_payload->pl_data);
 			digit = switch_rfc2833_to_char(tmp);
+		} else if (!strncasecmp(sip->sip_content_type->c_type, "application", 11) &&
+		           (!strcasecmp(sip->sip_content_type->c_subtype, "hookflash") ||
+		            !strcasecmp(sip->sip_content_type->c_subtype, "hook-flash"))) {
+			/* Hookflash via application/hookflash content type */
+			LOGP(DSIP, LOGL_NOTICE, "SIP-I-INFO: Hookflash (application/hookflash) -> NOTIFY_IND (callref=%d)\n",
+			     call->cc_callref);
+			LOGP(DSIP, LOGL_INFO, "Received SIP INFO hookflash (callref=%d)\n", call->cc_callref);
+			msg = osmo_cc_new_msg(OSMO_CC_MSG_NOTIFY_IND);
+			osmo_cc_add_ie_notify(msg, OSMO_CC_NOTIFY_REMOTE_HOLD);
+			osmo_cc_ll_msg(&call->sip_ep->cc_ep, call->cc_callref, msg);
 		}
 	}
 
-	LOGP(DSIP, LOGL_INFO, "Sending INFO response: %d %s (callref %d)\n", SIP_200_OK, call->cc_callref);
+	LOGP(DSIP, LOGL_INFO, "Sending INFO response: 200 OK (callref %d)\n", call->cc_callref);
 
 	nua_respond(nh, SIP_200_OK, NUTAG_WITH_THIS_MSG(data->e_msg), TAG_END());
 	nua_destroy_event(saved);
@@ -1733,7 +1793,9 @@ static void call_i_info(call_t *call, nua_t *nua, nua_handle_t *nh, sip_t const 
 	if (digit) {
 		char digits[2] = { digit, '\0' };
 
-		LOGP(DSIP, LOGL_DEBUG, " -> DTMF digit: %c\n", digit);
+		LOGP(DSIP, LOGL_NOTICE, "SIP-I-INFO: DTMF '%c' -> INFO_IND (callref=%d)\n",
+		     digit, call->cc_callref);
+		LOGP(DSIP, LOGL_INFO, "Received SIP INFO DTMF '%c' (callref=%d)\n", digit, call->cc_callref);
 
 		/* create osmo-cc message */
 		msg = osmo_cc_new_msg(OSMO_CC_MSG_INFO_IND);
